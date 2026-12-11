@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pashu Saathi · Living Fieldbook</title>
+<link rel="stylesheet" href="/portal.css">
+</head>
+<body>
+<main>
+<section id="entrance" class="entrance">
+  <div class="cover">
+    <a class="brand" href="/" aria-label="Pashu Saathi home"><span class="brand-mark" aria-hidden="true">✳</span> PASHU SAATHI</a>
+    <div class="cover-copy">
+      <h1>Every animal.<br>Every voice.<br><em>Every life.</em></h1>
+      <p>Intelligence that listens to farmers, records livestock health observations and connects people to review.</p>
+    </div>
+    <img class="landscape" src="/gir-cow.jpg" alt="A reddish-brown Gir cow grazing beneath trees" fetchpriority="high">
+    <div class="field-label"><span>GIR CATTLE</span><small title="Source: Wikimedia Commons, File:Gir cow.jpg. License: https://creativecommons.org/licenses/by-sa/4.0/">Jayan.thanal · Wikimedia Commons · CC BY-SA 4.0</small></div>
+  </div>
+  <div class="entry">
+    <button id="entry-language" class="quiet language-switch" type="button" lang="kn">ಕನ್ನಡ</button>
+    <span class="eyebrow">REVIEWER ACCESS</span>
+    <form id="login">
+      <h2>Open the fieldbook.</h2>
+      <p>Use your registered Telegram chat ID to receive a one-time code.</p>
+      <label>Registered contact<input name="contact" required inputmode="numeric" pattern="[0-9]{1,20}" autocomplete="username" placeholder="Telegram chat ID"></label>
+      <label id="otp-label" hidden>Telegram code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code"></label>
+      <button id="login-action">Send Telegram code <span aria-hidden="true">↗</span></button>
+      <button id="resend" class="quiet" type="button" hidden>Request another code</button>
+      <p id="notice" role="status"></p>
+    </form>
+    <details class="entry-help"><summary>Need help signing in?</summary><p>Open the Pashu Saathi Telegram bot from your registered account. If the code doesn’t arrive, check your chat ID and request another code after one minute.</p></details>
+  </div>
+</section>
+<section id="registry" hidden class="workspace">
+  <aside class="rail">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">✳</span> PASHU SAATHI</div>
+    <nav aria-label="Workspace">
+      <button id="open">Open cases</button><button id="history">Animal history</button>
+      <button id="guide-nav">Reviewer guide</button>
+    </nav>
+    <button id="command" class="quiet">Quick search <kbd>Ctrl K</kbd></button>
+    <button id="workspace-language" class="quiet language-switch" type="button" lang="kn">ಕನ್ನಡ</button>
+    <button id="logout" class="quiet">Sign out</button>
+  </aside>
+  <div class="work-main">
+    <header class="workspace-head"><div><span class="eyebrow">LIVING FIELDBOOK</span><h1 id="view-title">Field intelligence</h1></div><div class="head-actions"><span id="connection" role="status"></span><button id="refresh" class="quiet">Refresh</button></div></header>
+    <p id="workspace-notice" role="status"></p>
+    <div id="case-view">
+      <div id="summary" class="summary"></div>
+      <div class="investigation">
+        <section class="queue" aria-label="Report queue">
+          <div class="queue-controls"><label for="search">Find an animal or report</label><input id="search" type="search" placeholder="Nickname, animal ID or report ID">
+          <label for="queue-filter">Report status</label><select id="queue-filter"><option value="all">All statuses</option><option value="pending">Needs acknowledgement</option><option value="acknowledged">Acknowledged</option></select></div>
+          <div id="cases"></div>
+        </section>
+        <section id="report" class="report" aria-label="Report investigation"><button id="back-to-list" class="quiet">← Report queue</button><div id="details"><p>Select a report to inspect its observations and actions.</p></div></section>
+      </div>
+      <section class="recent" aria-labelledby="recent-title"><h2 id="recent-title">Recent report updates</h2><ol id="activity"></ol></section>
+    </div>
+    <section id="guide" class="editorial" hidden>
+      <h2>Review a report</h2><p>Sign in with Telegram and open a report assigned to your reviewer account.</p>
+      <h3>What to look for</h3><ol><li>Read the caretaker’s observation and open any attached photo in Telegram.</li><li>Acknowledge the assigned report to record receipt.</li><li>Record a demo outcome or send a simulated cash fee where available.</li></ol>
+      <h3>Photo reports</h3><p>Open the original photo in the assigned report in Telegram. Record an outcome here after the role-play review.</p>
+    </section>
+  </div>
+</section>
+</main>
+<dialog id="palette"><form method="dialog"><button class="quiet">Close</button></form><label for="command-input">Find a report or section</label><input id="command-input" type="search"><div id="command-results"></div></dialog>
+<script type="module" src="/portal.js"></script>
+</body>
+</html>

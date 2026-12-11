@@ -1,0 +1,11 @@
+{
+  "rewrites": [
+    {"source": "/api/reviewer", "destination": "https://heath-rotation-exploring-copied.trycloudflare.com/api/reviewer"},
+    {"source": "/api/reviewer/:action", "destination": "https://heath-rotation-exploring-copied.trycloudflare.com/api/reviewer/:action"}
+  ],
+  "headers": [{"source": "/(.*)", "headers": [
+    {"key": "X-Content-Type-Options", "value": "nosniff"},
+    {"key": "Referrer-Policy", "value": "no-referrer"},
+    {"key": "Content-Security-Policy", "value": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"}
+  ]}]
+}

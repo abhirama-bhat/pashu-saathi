@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "version": "unconfigured",
+  "approved_by": null,
+  "approved_at": null,
+  "expires_at": null,
+  "rule_schema": "Disabled scaffold only. A veterinarian-reviewed rule may use match_quotes, outcome, template_key, and conflicts_with_quotes; all uncertain or conflicting inputs fail closed.",
+  "rules": []
+}

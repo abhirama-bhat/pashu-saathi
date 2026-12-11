@@ -1,0 +1,163 @@
+"""HTTPS tunnel origin for the reviewer portal. Bind to loopback."""
+
+import base64
+import hmac
+import json
+import os
+import secrets
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
+
+import httpx
+
+from app import db
+from app.config import settings
+
+_lock = Lock()
+_codes = {}
+_sessions = {}
+
+
+def reviewer_id(contact):
+    account = json.loads(os.environ.get("REVIEWER_ACCOUNTS", "{}")).get(contact, {})
+    chat_id = account.get("chat_id")
+    if chat_id in (*settings.escalation_chat_ids, *settings.urgent_escalation_chat_ids):
+        return chat_id
+    return None
+
+
+def send_code(contact):
+    chat_id = reviewer_id(contact)
+    if chat_id is None:
+        return
+    now = time.monotonic()
+    with _lock:
+        previous = _codes.get(contact)
+        if previous and now - previous[1] < 60:
+            return
+        code = f"{secrets.randbelow(1000000):06d}"
+        _codes[contact] = (code, now, 5)
+    try:
+        response = httpx.post(
+            f"https://api.telegram.org/bot{settings.telegram_token}/sendMessage",
+            json={"chat_id": chat_id, "text": f"Pashu Saathi dashboard sign-in code: {code}. Expires in 5 minutes."},
+            timeout=8,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError:
+        return
+
+
+def verify_code(contact, code):
+    with _lock:
+        pending = _codes.get(contact)
+        now = time.monotonic()
+        if not pending or now - pending[1] >= 300 or pending[2] == 0:
+            return None
+        expected, issued, remaining = pending
+        if not hmac.compare_digest(expected, code):
+            _codes[contact] = (expected, issued, remaining - 1)
+            return None
+        _codes[contact] = ("", issued, 0)
+        token = secrets.token_urlsafe(32)
+        _sessions[contact] = (token, now + 3600)
+        return token
+
+
+def authenticate(header):
+    scheme, _, encoded = header.partition(" ")
+    if scheme != "Basic" or len(encoded) > 2048:
+        return None
+    try:
+        contact, key = base64.b64decode(encoded, validate=True).decode().split(":", 1)
+    except (ValueError, AttributeError):
+        return None
+    chat_id = reviewer_id(contact)
+    with _lock:
+        session = _sessions.get(contact)
+    if chat_id is not None and session and time.monotonic() < session[1] and key.isascii():
+        if hmac.compare_digest(session[0], key):
+            return f"simulated_team_member:{chat_id}"
+    return None
+
+
+class ReviewerHandler(BaseHTTPRequestHandler):
+    def reply(self, status, body):
+        content = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def do_GET(self):
+        actor = authenticate(self.headers.get("Authorization", ""))
+        if not actor:
+            return self.reply(401, {"error": "Check your contact and access key."})
+        if self.path != "/api/reviewer":
+            return self.reply(404, {})
+        fields = ("id", "animal_name", "animal_id", "status", "next_attempt_at",
+                  "updated_at", "outcome", "cash_fee", "simulated_urgency")
+        cases = [
+            {**{key: case[key] for key in fields},
+             "observation": case["transcript"] or case["source_text"],
+             "photo_count": len(db.case_attachments(case["id"])),
+             "photo_analysis": [
+                 {"status": result["status"], "findings": result.get("findings", []),
+                  "limitations": result.get("limitations", "")}
+                 for result in db.demo_photo_assessments(case["id"], "2000")
+             ],
+             "can_quote": case["status"] == "acknowledged" and case["chat_id"] is not None}
+            for case in db.reviewer_cases(actor)
+        ]
+        self.reply(200, {"cases": cases})
+
+    def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 2048 or self.headers.get_content_type() != "application/json":
+                raise ValueError
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, TypeError):
+            return self.reply(400, {"error": "Invalid request."})
+        if self.path in ("/api/reviewer/send-code", "/api/reviewer/verify-code"):
+            contact = body.get("contact")
+            if not isinstance(contact, str) or not contact.isascii() or not contact.isdigit() or len(contact) > 20:
+                return self.reply(400, {"error": "Enter your Telegram chat ID."})
+            if self.path.endswith("/send-code"):
+                send_code(contact)
+                return self.reply(202, {"ok": True})
+            code = body.get("code")
+            if isinstance(code, str) and len(code) == 6 and code.isascii() and code.isdigit():
+                token = verify_code(contact, code)
+                if token:
+                    return self.reply(200, {"token": token})
+            return self.reply(401, {"error": "Check the Telegram code or request a new one."})
+        actor = authenticate(self.headers.get("Authorization", ""))
+        if not actor:
+            return self.reply(401, {})
+        try:
+            case_id = body["id"]
+            if not isinstance(case_id, str) or len(case_id) > 32:
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            return self.reply(400, {"error": "Invalid request."})
+        if self.path == "/api/reviewer/ack":
+            changed = db.acknowledge_case(case_id, actor, assigned_only=True)
+        elif self.path == "/api/reviewer/fee" and type(body.get("rupees")) is int:
+            changed = db.quote_cash_fee(case_id, actor, body["rupees"])
+        elif self.path == "/api/reviewer/outcome" and body.get("outcome") in ("completed", "follow_up"):
+            changed = db.record_outcome(case_id, actor, body["outcome"], only_acknowledger=True)
+        elif self.path == "/api/reviewer/urgency":
+            changed = db.record_simulated_urgency(case_id, actor, body.get("level"))
+        else:
+            return self.reply(400, {"error": "Invalid action."})
+        self.reply(200 if changed else 409, {"ok": changed})
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", 8504), ReviewerHandler).serve_forever()

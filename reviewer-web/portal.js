@@ -1,0 +1,333 @@
+import {installLanguageSwitch, translate as t} from './locale.js';
+
+const byId = id => document.getElementById(id);
+const login = byId('login');
+const notice = byId('notice');
+const palette = byId('palette');
+let auth = '';
+let cases = [];
+let history = false;
+let generation = 0;
+let openCaseId = null;
+function element(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+async function request(action = '', body) {
+  const response = await fetch('/api/reviewer' + action, {
+    method: body ? 'POST' : 'GET',
+    headers: {Authorization: auth, 'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+  });
+  if (response.status === 401) throw new Error(t('Check your Telegram code or sign in again.'));
+  if (response.status === 409) throw new Error(t('This case changed. Refresh to see its current status.'));
+  if (!response.ok) throw new Error(t('The case service is unavailable. Try again shortly.'));
+  return response.json();
+}
+
+async function load() {
+  const current = ++generation;
+  const previous = cases.find(row => row.id === openCaseId);
+  const data = await request();
+  if (current !== generation) return;
+  cases = data.cases;
+  byId('entrance').hidden = true;
+  byId('registry').hidden = false;
+  byId('connection').textContent = t('Case service connected');
+  byId('connection').dataset.online = 'true';
+  notice.textContent = '';
+  render();
+  const openCase = cases.find(row => row.id === openCaseId);
+  const photoPanel = byId('photo-analysis');
+  if (openCase && previous && (openCase.status !== previous.status || openCase.cash_fee !== previous.cash_fee)) {
+    selectView(openCase.status === 'closed' ? 'history' : 'open', openCase);
+  } else if (openCase && photoPanel) {
+    renderPhotoAnalysis(photoPanel, openCase);
+  }
+  if (!openCase) {
+    const linked = cases.find(row => '#report=' + encodeURIComponent(row.id) === location.hash);
+    if (linked) selectView(linked.status === 'closed' ? 'history' : 'open', linked);
+    else if (openCaseId) clearReport();
+  }
+}
+
+function renderPhotoAnalysis(panel, row) {
+  panel.replaceChildren();
+  if (!(row.photo_count ?? (row.photo_assessments || []).length)) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  panel.append(element('h3', t('Photo evidence')), element('p', t('View the original photo in the assigned Telegram report.')));
+  for (const result of row.photo_analysis || []) {
+    if (result.status !== 'ready') {
+      panel.append(element('p', result.status === 'pending' ? t('Photo analysis pending.') : t('Photo analysis unavailable.')));
+      continue;
+    }
+    panel.append(element('h3', t('AI photo observations')));
+    const notes = element('ul', '');
+    for (const finding of result.findings) notes.append(element('li', finding));
+    panel.append(notes.childElementCount ? notes : element('p', t('No clear findings reported by the model.')));
+    const note = element('p', [t('Unverified model observations.'), result.limitations].filter(Boolean).join(' '));
+    note.className = 'evidence-note';
+    panel.append(note);
+  }
+}
+
+async function act(action, body, button, status) {
+  button.disabled = true;
+  try {
+    await request(action, body);
+    await load();
+    const row = cases.find(item => item.id === body.id);
+    if (row) selectView(row.status === 'closed' ? 'history' : 'open', row);
+    byId('workspace-notice').textContent = action === '/fee' ? t('Cash fee queued for Telegram.') : t('Case updated.');
+  } catch (error) {
+    status.textContent = error.message;
+    button.disabled = false;
+  }
+}
+
+function openReport(row) {
+  openCaseId = row.id;
+  window.history.replaceState(null, '', '#report=' + encodeURIComponent(row.id));
+  document.querySelector('.investigation').classList.add('has-selection');
+  const title = element('h2', row.animal_name || t('Unregistered animal'));
+  const status = element('p', '');
+  status.setAttribute('role', 'status');
+  const details = byId('details');
+  const photoPanel = element('section', '');
+  photoPanel.id = 'photo-analysis';
+  renderPhotoAnalysis(photoPanel, row);
+  const meta = element('p', row.id);
+  meta.className = 'entry-label';
+  const observation = element('section', '');
+  const observationText = row.observation || (row.photo_count ? t('Photo-only report.') : t('No caretaker description added.'));
+  observation.append(element('h3', t('Caretaker observation')), element('p', observationText));
+  details.replaceChildren(meta, title, statusBadge(row.status), observation, photoPanel, status);
+  if (row.cash_fee != null) {
+    const fee = element('div', '');
+    fee.className = 'fee-strip';
+    fee.append(element('span', t('Cash consultation fee')), element('strong', '₹' + row.cash_fee));
+    details.append(fee);
+  }
+  if (row.outcome) details.append(element('p', t('Outcome') + ' · ' + t(row.outcome.replace('_', ' '))));
+  if (row.status === 'awaiting_human_ack' || row.status === 'delivery_unconfirmed') {
+    const button = element('button', t('Acknowledge receipt'));
+    button.onclick = () => act('/ack', {id: row.id}, button, status);
+    details.append(button);
+  }
+  if (row.can_quote && row.cash_fee == null) {
+    const form = element('form', '');
+    const label = element('label', t('Demo consultation fee in rupees'));
+    const amount = element('input', '');
+    Object.assign(amount, {type: 'number', min: '1', max: '1000000', step: '1', required: true});
+    label.append(amount);
+    const button = element('button', t('Send cash fee'));
+    form.append(label, button);
+    form.onsubmit = event => {
+      event.preventDefault();
+      act('/fee', {id: row.id, rupees: amount.valueAsNumber}, button, status);
+    };
+    details.append(form);
+  }
+  if (row.status === 'acknowledged') {
+    for (const outcome of ['completed', 'follow_up']) {
+      const button = element('button', outcome === 'completed' ? t('Mark completed') : t('Record follow-up'));
+      button.onclick = () => act('/outcome', {id: row.id, outcome}, button, status);
+      details.append(button, ' ');
+    }
+  }
+  render();
+}
+
+function statusLabel(status) {
+  return {awaiting_human_ack: t('Needs acknowledgement'), delivery_unconfirmed: t('Delivery unconfirmed'),
+    acknowledged: t('Acknowledged'), closed: t('Outcome recorded')}[status] || status.replaceAll('_', ' ');
+}
+
+function statusBadge(status) {
+  const badge = element('span', statusLabel(status));
+  badge.className = 'status-badge';
+  badge.dataset.state = status;
+  return badge;
+}
+
+function clearReport() {
+  openCaseId = null;
+  window.history.replaceState(null, '', location.pathname + location.search);
+  document.querySelector('.investigation').classList.remove('has-selection');
+  byId('details').replaceChildren(element('p', t('Select a report to inspect its observations and actions.')));
+}
+
+function selectView(next, row) {
+  history = next === 'history';
+  for (const id of ['open', 'history', 'guide-nav']) {
+    if (id === next) byId(id).setAttribute('aria-current', 'page');
+    else byId(id).removeAttribute('aria-current');
+  }
+  byId('view-title').textContent = {open: t('Field intelligence'), history: t('Animal history'),
+    'guide-nav': t('Reviewer guide')}[next];
+  byId('case-view').hidden = !['open', 'history'].includes(next);
+  byId('guide').hidden = next !== 'guide-nav';
+  byId('queue-filter').hidden = history;
+  byId('queue-filter').labels[0].hidden = history;
+  if (row) openReport(row);
+  else {
+    clearReport();
+    render();
+  }
+}
+
+function render() {
+  const search = byId('search').value.trim().toLowerCase();
+  const filter = history ? 'all' : byId('queue-filter').value;
+  const matching = cases.filter(row => (row.status === 'closed') === history &&
+    (filter === 'all' || (filter === 'acknowledged') === (row.status === 'acknowledged')) &&
+    [row.animal_name, row.animal_id, row.id].some(value => String(value ?? '').toLowerCase().includes(search)));
+  const list = byId('cases');
+  list.replaceChildren();
+  for (const row of matching) {
+    const card = element('article', '');
+    const button = element('button', '');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(row.id === openCaseId));
+    button.append(element('strong', row.animal_name || t('Unregistered animal')),
+      statusBadge(row.status), element('span', row.id));
+    if (row.next_attempt_at) {
+      const due = new Date(row.next_attempt_at).toLocaleString(document.documentElement.lang === 'kn' ? 'kn-IN' : 'en-IN', {timeZone: 'Asia/Kolkata'});
+      button.append(element('span', t('Next routing check') + ' · ' + due + ' IST'));
+    }
+    button.onclick = () => openReport(row);
+    card.append(button);
+    list.append(card);
+  }
+  if (!matching.length) {
+    const empty = element('p', t('No matching reports.'));
+    empty.className = 'empty';
+    list.append(empty);
+  }
+  const counts = [
+    [t('Need acknowledgement'), cases.filter(row => !['acknowledged', 'closed'].includes(row.status)).length],
+    [t('In review'), cases.filter(row => row.status === 'acknowledged').length],
+    [t('Outcomes recorded'), cases.filter(row => row.status === 'closed').length],
+  ];
+  byId('summary').replaceChildren(...counts.map(([label, count]) => {
+    const metric = element('div', '');
+    metric.append(element('strong', count), element('span', label));
+    return metric;
+  }));
+  byId('activity').replaceChildren(...[...cases].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+    .slice(0, 4).map(row => element('li', row.id + ' · ' + statusLabel(row.status) + ' · ' +
+      new Date(row.updated_at).toLocaleString(document.documentElement.lang === 'kn' ? 'kn-IN' : 'en-IN', {timeZone: 'Asia/Kolkata'}) + ' IST')));
+}
+
+let codeRequested = false;
+async function requestCode(contact) {
+  await request('/send-code', {contact});
+  codeRequested = true;
+  byId('entrance').classList.add('verifying');
+  byId('otp-label').hidden = false;
+  byId('resend').hidden = false;
+  byId('login-action').textContent = t('Verify and sign in');
+  login.elements.code.focus();
+  notice.textContent = t('Check the bot chat for your code. You can request another after one minute.');
+}
+byId('resend').onclick = () => requestCode(login.elements.contact.value.trim())
+  .catch(error => { notice.textContent = error.message; });
+login.onsubmit = async event => {
+  event.preventDefault();
+  const data = new FormData(login);
+  try {
+    const contact = data.get('contact').trim();
+    if (!codeRequested) {
+      await requestCode(contact);
+      return;
+    }
+    const {token} = await request('/verify-code', {contact, code: data.get('code')});
+    auth = 'Basic ' + btoa(contact + ':' + token);
+    await load();
+    if (!location.hash) selectView('open');
+    login.reset();
+  } catch (error) {
+    auth = '';
+    notice.textContent = error.message;
+  }
+};
+for (const id of ['open', 'history', 'guide-nav']) {
+  byId(id).onclick = () => selectView(id);
+}
+byId('back-to-list').onclick = () => { clearReport(); render(); byId('search').focus(); };
+byId('search').oninput = render;
+byId('queue-filter').onchange = render;
+function offline(error) {
+  byId('connection').dataset.online = 'false';
+  byId('connection').textContent = t('Case service unavailable');
+  byId('workspace-notice').textContent = error.message;
+}
+byId('refresh').onclick = () => load().catch(offline);
+byId('logout').onclick = () => {
+  generation++;
+  auth = '';
+  codeRequested = false;
+  byId('entrance').classList.remove('verifying');
+  byId('otp-label').hidden = true;
+  byId('resend').hidden = true;
+  byId('login-action').textContent = t('Send Telegram code');
+  cases = [];
+  byId('cases').replaceChildren();
+  byId('details').replaceChildren();
+  clearReport();
+  byId('registry').hidden = true;
+  byId('entrance').hidden = false;
+  login.elements.contact.focus();
+};
+function renderCommands() {
+  const search = byId('command-input').value.trim().toLowerCase();
+  const results = [
+    [t('Open cases'), () => selectView('open')],
+    [t('Animal history'), () => selectView('history')],
+    [t('Reviewer guide'), () => selectView('guide-nav')],
+    ...cases.map(row => [row.id + ' · ' + (row.animal_name || t('Unregistered animal')),
+      () => selectView(row.status === 'closed' ? 'history' : 'open', row)]),
+  ].filter(([label]) => label.toLowerCase().includes(search)).slice(0, 10);
+  byId('command-results').replaceChildren(...results.map(([label, action]) => {
+    const button = element('button', label);
+    button.onclick = () => { palette.close(); action(); };
+    return button;
+  }));
+}
+function showCommands() {
+  if (!auth || palette.open) return;
+  byId('command-input').value = '';
+  renderCommands();
+  palette.showModal();
+  byId('command-input').focus();
+}
+byId('command').onclick = showCommands;
+byId('command-input').oninput = renderCommands;
+document.addEventListener('keydown', event => {
+  if (auth && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    showCommands();
+  }
+});
+installLanguageSwitch(() => {
+  byId('login-action').textContent = t(codeRequested ? 'Verify and sign in' : 'Send Telegram code');
+  if (byId('connection').dataset.online) {
+    byId('connection').textContent = t(byId('connection').dataset.online === 'true'
+      ? 'Case service connected' : 'Case service unavailable');
+  }
+  const active = document.querySelector('nav button[aria-current="page"]');
+  const selected = cases.find(row => row.id === openCaseId);
+  const draftFee = byId('details').querySelector('input[type=number]')?.value;
+  if (auth) selectView(active?.id || 'open', selected);
+  const fee = byId('details').querySelector('input[type=number]');
+  if (fee && draftFee != null) fee.value = draftFee;
+});
+setInterval(() => {
+  if (auth && !document.hidden && !document.activeElement.closest('.queue')) load().catch(offline);
+}, 15000);
