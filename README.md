@@ -35,6 +35,15 @@ flowchart LR
 | Reviewer API and SQLite | Azure, `python -m app.reviewer_api` | Delivers Telegram OTPs, checks case assignments, and saves reviewer actions to the same case records used by the bot. |
 | Reviewer webpage | Vercel, `reviewer-web/` | HTML, CSS, and JavaScript. Vercel forwards API requests through a tunnel to the Azure reviewer API. |
 
+## Follow a report through the code
+
+1. [Telegram intake](app/bot.py) identifies the farmer or reviewer, checks consent, and opens the appropriate menu. [Fixed voice intents](app/intents.py), [language selection](app/language.py), and [reply templates](data/templates.json) support the chat.
+2. [Report processing](app/pipeline.py) uses [local transcription](app/transcription.py) and [validated quote extraction](app/llm.py) for voice and text. [The photo worker](app/demo_vision.py) handles standard photo reports. The [triage gate](app/triage.py) uses the [disabled clinical rules](data/rules.json).
+3. [Case storage](app/db.py) links the report to the animal. [Reviewer routing](app/escalation.py) delivers it in Telegram, and [scheduled jobs](app/scheduler.py) handle retries, reminders, and farmer updates.
+4. The dashboard’s [case interface](reviewer-web/portal.js) calls the [reviewer API](app/reviewer_api.py). [Vercel rewrites](reviewer-web/vercel.json) forward those requests to Azure. Telegram and the dashboard share the same case, so acknowledgement and fee updates return to the farmer’s chat.
+
+The bot, photo worker, and reviewer API share [application configuration](app/config.py), the same SQLite file, and the same attachment directory on Azure.
+
 ## Run the source
 
 1. Use Python 3.12 and install `requirements.txt` in a virtual environment.
