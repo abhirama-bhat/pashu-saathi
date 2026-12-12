@@ -4,6 +4,18 @@ Pashu Saathi is a Kannada-first hackathon prototype for livestock reporting and 
 
 [Open the reviewer dashboard](https://pashu-saathi-reviewer.vercel.app/)
 
+## Reviewer enrollment
+
+Reviewer access is invite-only. The Pashu Saathi team enrolls vets directly or through dairy cooperatives and shares the Telegram bot with them. Enrolled reviewers use their own registered Telegram account. There is no self-sign-up for reviewers.
+
+### Hackathon judge access
+
+Judge access is separate from vet onboarding. Before submitting, confirm the organizer-approved way to enroll judges as demo reviewers, assign them a fictional test case, and share the confirmed Telegram bot link through the submission instructions. Never publish chat IDs, one-time codes, or tokens.
+
+Copy into the submission instructions once the link and enrollment route are confirmed:
+
+> For reviewer access, [insert approved demo enrollment instructions]. From your enrolled Telegram account, open [insert confirmed bot link] and send `/start` for your chat ID. On the [reviewer dashboard](https://pashu-saathi-reviewer.vercel.app/), enter your chat ID and the code Telegram sends you. Open the assigned fictional case and acknowledge it. In the team’s dry run, confirm the test farmer receives the status update.
+
 ## How the demo works
 
 1. **Farmer:** Start a private chat with the bot. It creates a farmer record automatically and shows the consent prompt. Select or register an animal by name, then send a photo, voice note, or text.
