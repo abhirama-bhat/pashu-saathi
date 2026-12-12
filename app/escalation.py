@@ -99,12 +99,14 @@ async def send_attempt(application: Any, case_id: str) -> str:
     cutoff = os.getenv("TELEGRAM_ROLEPLAY_PHOTOS_AFTER")
     assessment = None
     photo = None
-    vision_allowed = not getattr(settings, "open_farmer_registration", False) or case["chat_id"] in settings.allowed_chat_ids
-    if vision_allowed and cutoff and route == "standard" and case["source"].startswith("telegram_") and case["created_at"] >= cutoff:
+    vision_allowed = (
+        not getattr(settings, "open_farmer_registration", False) or case["chat_id"] in settings.photo_analysis_chat_ids
+    )
+    if cutoff and route == "standard" and case["source"].startswith("telegram_") and case["created_at"] >= cutoff:
         attachments = db.case_attachments(case_id)
         if len(attachments) == 1 and attachments[0]["media_type"] == "image":
             photo = attachments[0]
-            assessments = db.demo_photo_assessments(case_id, cutoff)
+            assessments = db.demo_photo_assessments(case_id, cutoff) if vision_allowed else []
             assessment = assessments[0] if assessments else {"status": "unavailable"}
             deadline = datetime.fromisoformat(case["created_at"]) + timedelta(minutes=4)
             if assessment["status"] == "pending" and datetime.now(timezone.utc) < deadline:

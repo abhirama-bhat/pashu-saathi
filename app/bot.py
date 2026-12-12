@@ -237,13 +237,13 @@ def _manage_prompts(handler):
         if not isinstance(update, Update):
             return await handler(update, context)
         query = update.callback_query
-        if not _allowed(update) or (query and (query.data or "").startswith(("contact_ack:", "fee-status:"))):
+        if not _allowed(update) or (query and (query.data or "").startswith("contact_ack:")):
             return await handler(update, context)
 
         state = context.chat_data
         chat_id = update.effective_chat.id
         current = state.get(_ACTIVE_PROMPT)
-        if query:
+        if query and not (query.data or "").startswith(("fee-status:", "fee-home:")):
             message_id = getattr(query.message, "message_id", None)
             if current is None or message_id != current:
                 await query.answer(ui("ಇತ್ತೀಚಿನ ಮೆನು ಬಳಸಿ ಅಥವಾ /start ಕಳುಹಿಸಿ.",
@@ -750,41 +750,10 @@ def _reviewer_dashboard_button() -> InlineKeyboardButton:
     )
 
 
-def _review_outcome_keyboard(case_id: str) -> InlineKeyboardMarkup:
+def _review_fee_keyboard(case_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("₹ Send cash fee", callback_data=f"contact_fee:{case_id}")],
-        [InlineKeyboardButton("✅ ಪೂರ್ಣ / Completed", callback_data=f"contact_outcome:{case_id}:completed")],
-        [InlineKeyboardButton("↪️ ಮುಂದಿನ ಕ್ರಮ / Follow-up", callback_data=f"contact_outcome:{case_id}:follow_up")],
     ])
-
-
-async def _record_contact_outcome(application: Application, case_id: str, contact_id: int, value: str) -> bool:
-    actor = f"simulated_team_member:{contact_id}"
-    if value not in {"completed", "follow_up"} or not db.record_outcome(case_id, actor, value, only_acknowledger=True):
-        return False
-    case = db.get_case(case_id)
-    if case and case.get("chat_id"):
-        try:
-            with use_language(db.chat_language(case["chat_id"])):
-                text = ui(
-                    f"ವರದಿ {case_id}: ಸಿಮ್ಯುಲೇಟೆಡ್ ವಿಮರ್ಶೆಯ ಫಲಿತಾಂಶ ದಾಖಲಾಗಿದೆ. ವರದಿಯ ಸ್ಥಿತಿಯನ್ನು ನೋಡಿ.",
-                    f"Report {case_id}: your simulated reviewer recorded an outcome. See Report status.",
-                )
-                if case["source"] == "telegram_photo":
-                    await application.bot.send_message(
-                        chat_id=case["chat_id"],
-                        text=ui("<b>ವಿಮರ್ಶೆ ನವೀಕರಿಸಲಾಗಿದೆ</b>", "<b>Review updated</b>"),
-                        parse_mode="HTML",
-                        reply_markup=InlineKeyboardMarkup([[
-                            InlineKeyboardButton(ui("ವರದಿಯ ಸ್ಥಿತಿ", "Report status"), callback_data=f"fee-status:{case_id}"),
-                        ]]),
-                    )
-                else:
-                    await application.bot.send_message(chat_id=case["chat_id"], text=text)
-        except TelegramError as exc:
-            db.log_event("caretaker_outcome_status_send_failed", case_id=case_id, actor="telegram",
-                         payload={"error_type": type(exc).__name__})
-    return True
 
 
 async def _record_contact_acknowledgement(application: Application, case_id: str, contact_chat_id: int) -> bool:
@@ -795,15 +764,7 @@ async def _record_contact_acknowledgement(application: Application, case_id: str
     if case and case.get("chat_id"):
         try:
             with use_language(db.chat_language(case["chat_id"])):
-                text = render("acknowledged")
-                if case["source"] == "telegram_photo":
-                    text = ui(
-                        "<b>ವರದಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ</b>\nಡೆಮೋ ವಿಮರ್ಶಕರು ನಿಮ್ಮ ವರದಿಯನ್ನು ಸ್ವೀಕರಿಸಿದ್ದಾರೆ.",
-                        "<b>Report acknowledged</b>\nThe demo reviewer has confirmed receipt.",
-                    )
-                    await application.bot.send_message(chat_id=case["chat_id"], text=text, parse_mode="HTML")
-                else:
-                    await application.bot.send_message(chat_id=case["chat_id"], text=text)
+                await application.bot.send_message(chat_id=case["chat_id"], text=render("acknowledged"))
         except Exception as exc:
             db.log_event(
                 "caretaker_acknowledgement_status_send_failed",
@@ -829,19 +790,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         return
     if _is_escalation_actor(update):
-        pending = db.pending_review_ids(f"simulated_team_member:{chat.id}")
         text = (
             "Simulated reviewer / ಸಿಮ್ಯುಲೇಟೆಡ್ ಸಂಪರ್ಕ\n"
             f"Dashboard login ID / ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ಲಾಗಿನ್ ಐಡಿ: {chat.id}\n"
             "Enter this ID on the dashboard. The sign-in code will arrive in this chat."
         )
         rows = [[_reviewer_dashboard_button()]]
-        if pending:
-            rows.extend([InlineKeyboardButton(case_id, callback_data=f"contact_review:{case_id}")]
-                        for case_id in pending)
-            text += "\nChoose a report to record its outcome."
-        else:
-            text += "\nYou're ready. New reports will appear here with an Acknowledge button."
+        text += "\nNew reports will appear here with an Acknowledge button."
         await _reply_step(update.message, text, reply_markup=InlineKeyboardMarkup(rows))
         return
     if not _allowed(update):
@@ -965,7 +920,8 @@ async def case_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     acknowledgement = ui("ದಾಖಲಾಗಿದೆ", "Recorded") if case.get("acknowledged_by") else ui("ಇನ್ನೂ ದಾಖಲಾಗಿಲ್ಲ", "Not yet recorded")
     outcome_text = ui("\nಮಾನವ ಫಲಿತಾಂಶ: ", "\nHuman outcome: ") + case["outcome"] if case.get("outcome") else ""
     await _reply_step(update.message,
-        render("case_status", case_id=case_id, status=status_text, acknowledgement=acknowledgement) + outcome_text
+        render("case_status", case_id=case_id, status=status_text, acknowledgement=acknowledgement) + outcome_text,
+        reply_markup=_main_menu(),
     )
 
 
@@ -1663,34 +1619,15 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not await _record_contact_acknowledgement(context.application, case_id, update.effective_chat.id):
             await query.answer("ಪ್ರಕರಣ ಬಾಕಿಯಿಲ್ಲ ಅಥವಾ ಈಗಾಗಲೇ ಸ್ವೀಕರಿಸಲಾಗಿದೆ.", show_alert=True)
             return
-        await query.answer("ಸ್ವೀಕೃತಿ ದಾಖಲಾಗಿದೆ. ಇದು simulated demo contact ಆಗಿದೆ.")
+        await query.answer("Receipt recorded.")
         try:
-            await query.edit_message_reply_markup(reply_markup=_review_outcome_keyboard(case_id))
+            await query.edit_message_reply_markup(reply_markup=_review_fee_keyboard(case_id))
         except TelegramError:
-            await _reply_step(query.message, f"{case_id}: Receipt recorded. Choose a simulated outcome.",
-                              reply_markup=_review_outcome_keyboard(case_id))
+            await _reply_step(query.message, f"{case_id}: Receipt recorded.",
+                              reply_markup=_review_fee_keyboard(case_id))
         return
     if data.startswith(("contact_review:", "contact_outcome:")):
-        if not _is_escalation_actor(update):
-            await query.answer("Only configured demo reviewers can use this button.", show_alert=True)
-            return
-        case_id, _, value = data.split(":", 1)[1].partition(":")
-        if data.startswith("contact_review:"):
-            case = db.get_case(case_id)
-            if not case or case["status"] != "acknowledged" or case["acknowledged_by"] != f"simulated_team_member:{update.effective_chat.id}":
-                await query.answer("This report is no longer awaiting your outcome.", show_alert=True)
-                return
-            await query.answer()
-            await _edit_step(query, f"{case_id}: Choose a simulated outcome.",
-                             reply_markup=_review_outcome_keyboard(case_id))
-        elif await _record_contact_outcome(context.application, case_id, update.effective_chat.id, value):
-            await query.answer("Simulated outcome recorded.")
-            try:
-                await query.edit_message_reply_markup(reply_markup=None)
-            except TelegramError:
-                pass
-        else:
-            await query.answer("This report is no longer awaiting your outcome.", show_alert=True)
+        await query.answer("Record case outcomes on the reviewer dashboard.", show_alert=True)
         return
     if not _allowed(update):
         await query.answer(
@@ -1796,17 +1733,20 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
         await _show_step(update, _history_text(update.effective_chat.id, animal_id), reply_markup=_home_keyboard())
         return
-    if data.startswith(("case-status:", "fee-status:")):
+    if data.startswith(("case-status:", "fee-status:", "fee-home:")):
         case_id = data.split(":", 1)[1]
         case = db.get_case_for_chat(case_id, update.effective_chat.id)
         if not case:
             await _show_step(update, ui("ಈ ಖಾಸಗಿ ಚಾಟ್‌ಗೆ ಸೇರಿದ ಪ್ರಕರಣ ಕಂಡುಬಂದಿಲ್ಲ.", "No report with that ID belongs to this chat."), reply_markup=_home_keyboard())
             return
+        if data.startswith("fee-home:"):
+            await _navigate("home", update, context)
+            return
         acknowledgement = ui("ದಾಖಲಾಗಿದೆ", "Recorded") if case.get("acknowledged_by") else ui("ಇನ್ನೂ ದಾಖಲಾಗಿಲ್ಲ", "Not yet recorded")
         outcome_text = ui("\nಮಾನವ ಫಲಿತಾಂಶ: ", "\nHuman outcome: ") + case["outcome"] if case.get("outcome") else ""
         await _show_step(
             update, render("case_status", case_id=case_id, status=_status_label(case["status"]), acknowledgement=acknowledgement) + outcome_text,
-            reply_markup=_home_keyboard(),
+            reply_markup=_main_menu(),
         )
         return
 
@@ -1876,24 +1816,17 @@ async def acknowledge(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not await _record_contact_acknowledgement(context.application, case_id, update.effective_chat.id):
         await _reply_step(update.message, "ಪ್ರಕರಣ ಬಾಕಿಯಿಲ್ಲ ಅಥವಾ ಈಗಾಗಲೇ ಸ್ವೀಕರಿಸಲಾಗಿದೆ.")
         return
-    await _reply_step(update.message, f"{case_id}: Receipt recorded. Choose a simulated outcome.",
-                      reply_markup=_review_outcome_keyboard(case_id))
+    await _reply_step(update.message, f"{case_id}: Receipt recorded.",
+                      reply_markup=_review_fee_keyboard(case_id))
 
 
-@_with_chat_language
 async def outcome(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not _is_escalation_actor(update) or not update.message or len(context.args) != 2:
-        if update.message:
-            await _reply_step(update.message, "ಬಳಕೆ: /outcome CASE_ID completed ಅಥವಾ /outcome CASE_ID follow_up")
-        return
-    case_id, value = context.args[0].upper(), context.args[1].lower()
-    if value not in {"completed", "follow_up"}:
-        await _reply_step(update.message, "ಫಲಿತಾಂಶ completed ಅಥವಾ follow_up ಆಗಿರಬೇಕು.")
-        return
-    if await _record_contact_outcome(context.application, case_id, update.effective_chat.id, value):
-        await _reply_step(update.message, f"{case_id}: simulated non-clinical workflow outcome recorded as {value}.")
-    else:
-        await _reply_step(update.message, "ಮೊದಲು ಮಾನವ ಪ್ರತಿಕ್ರಿಯೆ ದಾಖಲಾಗಿರಬೇಕು.")
+    if _is_escalation_actor(update) and update.message:
+        await _reply_step(
+            update.message,
+            "Record case outcomes on the reviewer dashboard.",
+            reply_markup=InlineKeyboardMarkup([[_reviewer_dashboard_button()]]),
+        )
 
 
 async def cash_fee(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

@@ -114,7 +114,8 @@ class ReviewerHandler(BaseHTTPRequestHandler):
              "observation": case["transcript"] or case["source_text"],
              "photo_count": len(db.case_attachments(case["id"])),
              "photo_analysis": [
-                 {"status": result["status"], "findings": result.get("findings", []),
+                 {"status": "unavailable" if result["status"] == "pending" else result["status"],
+                  "findings": result.get("findings", []),
                   "limitations": result.get("limitations", "")}
                  for result in db.demo_photo_assessments(case["id"], "2000")
              ],
@@ -156,7 +157,7 @@ class ReviewerHandler(BaseHTTPRequestHandler):
         except (ValueError, TypeError, KeyError):
             return self.reply(400, {"error": "Invalid request."})
         if self.path == "/api/reviewer/ack":
-            changed = db.acknowledge_case(case_id, actor, assigned_only=True)
+            changed = db.acknowledge_case(case_id, actor, assigned_only=True, notify_in_telegram=True)
         elif self.path == "/api/reviewer/fee" and type(body.get("rupees")) is int:
             changed = db.quote_cash_fee(case_id, actor, body["rupees"])
         elif self.path == "/api/reviewer/outcome" and body.get("outcome") in ("completed", "follow_up"):

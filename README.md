@@ -29,4 +29,6 @@ Pashu Saathi is a Kannada-first hackathon prototype for livestock reporting and 
 3. Start the bot and reviewer API using the commands above. For a separate Vercel deployment, set the rewrite targets in `reviewer-web/vercel.json` to your own HTTPS reviewer API gateway. The running API binds to loopback on port 8504.
 4. To enable allowlisted photo analysis for your own rehearsal, run Ollama with `qwen2.5vl:3b` on loopback and set `TELEGRAM_ROLEPLAY_PHOTOS_AFTER` to a UTC ISO 8601 cutoff before starting the photo worker.
 
+With automatic farmer registration, set `PHOTO_ANALYSIS_CHAT_IDS` to the consented test farmer chats that should receive photo analysis. This setting does not change the reviewer roster or household ownership.
+
 The repository contains application source, static dashboard assets, and configuration templates. Keep real credentials, account lists, case data, and model files in private runtime storage.

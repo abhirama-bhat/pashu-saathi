@@ -625,7 +625,7 @@ def reviewer_cases(actor: str) -> list[dict[str, Any]]:
 
 def next_demo_photo(after: str) -> dict[str, Any] | None:
     open_registration = getattr(settings, "open_farmer_registration", False)
-    allowed_chats = settings.allowed_chat_ids if open_registration else ()
+    allowed_chats = settings.photo_analysis_chat_ids if open_registration else ()
     scope = ""
     if open_registration:
         if not allowed_chats:
@@ -690,12 +690,18 @@ def pending_cash_fees() -> list[dict[str, Any]]:
                WHERE e.event_type='cash_fee_quoted' AND c.chat_id IS NOT NULL
                AND NOT EXISTS (SELECT 1 FROM events sent
                    WHERE sent.case_id=c.id AND sent.event_type='cash_fee_sent')
+               AND (NOT EXISTS (SELECT 1 FROM events ack
+                   WHERE ack.case_id=c.id AND ack.event_type='web_acknowledgement_queued')
+                   OR EXISTS (SELECT 1 FROM events sent
+                   WHERE sent.case_id=c.id AND sent.event_type='web_acknowledgement_sent'))
                ORDER BY e.id LIMIT 20"""
         ).fetchall()
     return [dict(row) for row in rows]
 
 
-def acknowledge_case(case_id: str, actor: str, *, assigned_only: bool = False) -> bool:
+def acknowledge_case(
+    case_id: str, actor: str, *, assigned_only: bool = False, notify_in_telegram: bool = False,
+) -> bool:
     timestamp = now_iso()
     with connection() as conn:
         cur = conn.execute(
@@ -710,15 +716,24 @@ def acknowledge_case(case_id: str, actor: str, *, assigned_only: bool = False) -
             "INSERT INTO events(case_id,event_type,actor,payload_json,created_at) VALUES(?,?,?,?,?)",
             (case_id, "case_acknowledged", actor, "{}", timestamp),
         )
+        if notify_in_telegram:
+            conn.execute(
+                "INSERT INTO events(case_id,event_type,actor,payload_json,created_at) VALUES(?,?,?,?,?)",
+                (case_id, "web_acknowledgement_queued", actor, "{}", timestamp),
+            )
     return True
 
 
-def pending_review_ids(actor: str, limit: int = 8) -> list[str]:
+def pending_web_acknowledgements() -> list[dict[str, Any]]:
     with connection() as conn:
-        return [row["id"] for row in conn.execute(
-            "SELECT id FROM cases WHERE status='acknowledged' AND acknowledged_by=? ORDER BY updated_at DESC LIMIT ?",
-            (actor, limit),
-        )]
+        rows = conn.execute(
+            """SELECT c.id AS case_id, c.chat_id FROM events e JOIN cases c ON c.id=e.case_id
+               WHERE e.event_type='web_acknowledgement_queued' AND c.chat_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM events sent
+                   WHERE sent.case_id=c.id AND sent.event_type='web_acknowledgement_sent')
+               ORDER BY e.id LIMIT 20"""
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def record_outcome(case_id: str, actor: str, outcome: str, *, only_acknowledger: bool = False) -> bool:

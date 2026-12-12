@@ -27,6 +27,7 @@ class Settings:
     templates_path: Path = ROOT / "data" / "templates.json"
     telegram_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     allowed_chat_ids: tuple[int, ...] = _ids("ALLOWED_TELEGRAM_CHAT_IDS")
+    photo_analysis_chat_ids: tuple[int, ...] = _ids("PHOTO_ANALYSIS_CHAT_IDS") or allowed_chat_ids
     open_farmer_registration: bool = os.getenv("OPEN_FARMER_REGISTRATION", "").strip() == "1"
     escalation_chat_ids: tuple[int, ...] = _ids("ESCALATION_CHAT_IDS")
     urgent_escalation_chat_ids: tuple[int, ...] = _ids("URGENT_ESCALATION_CHAT_IDS")

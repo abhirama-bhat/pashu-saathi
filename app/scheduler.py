@@ -50,17 +50,25 @@ async def _send_reminders(application: Any) -> None:
         db.log_event("reminder_sent", actor="telegram", payload={"reminder_id": reminder["id"]})
 
 
-async def _send_cash_fees(application: Any) -> None:
+async def _send_review_updates(application: Any) -> None:
+    for case in db.pending_web_acknowledgements():
+        try:
+            with use_language(db.chat_language(case["chat_id"])):
+                await application.bot.send_message(chat_id=case["chat_id"], text=render("acknowledged"))
+        except Exception:
+            continue
+        db.log_event("web_acknowledgement_sent", case_id=case["case_id"], actor="telegram")
+
     for fee in db.pending_cash_fees():
         case_id = fee["case_id"]
         amount = fee["rupees"]
         with use_language(db.chat_language(fee["chat_id"])):
             message = ui(
                 f"<b>ಸಮಾಲೋಚನೆ ಶುಲ್ಕ · ₹{amount}</b>\nನಗದು · ಇದು ಮಾದರಿ ಶುಲ್ಕ. ಈಗ ಹಣ ಕೊಡಬೇಕಿಲ್ಲ.",
-                f"<b>Consultation fee · ₹{amount}</b>\nCash · Demo quote. No payment is due.",
+                f"<b>Consultation fee · ₹{amount}</b>\nCash quote · No payment is due.",
             )
             markup = InlineKeyboardMarkup([[
-                InlineKeyboardButton(ui("ವರದಿಯ ಸ್ಥಿತಿ", "Report status"), callback_data=f"fee-status:{case_id}"),
+                InlineKeyboardButton(ui("ಮುಖ್ಯ ಮೆನು", "Main menu"), callback_data=f"fee-home:{case_id}"),
             ]])
         try:
             await application.bot.send_message(chat_id=fee["chat_id"], text=message, parse_mode="HTML", reply_markup=markup)
@@ -75,7 +83,7 @@ def start_scheduler(application: Any) -> AsyncIOScheduler:
     scheduler = AsyncIOScheduler(timezone=timezone.utc)
     scheduler.add_job(_retry_cases, "interval", seconds=5, args=[application], id="retry-escalations", coalesce=True, max_instances=1)
     scheduler.add_job(_send_reminders, "interval", seconds=5, args=[application], id="send-reminders", coalesce=True, max_instances=1)
-    scheduler.add_job(_send_cash_fees, "interval", seconds=30, args=[application], id="send-cash-fees", coalesce=True, max_instances=1)
+    scheduler.add_job(_send_review_updates, "interval", seconds=5, args=[application], id="send-review-updates", coalesce=True, max_instances=1)
     scheduler.start()
     db.log_event(
         "apscheduler_started",
