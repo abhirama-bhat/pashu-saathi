@@ -3,6 +3,7 @@
 import base64
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
@@ -17,6 +18,7 @@ from app.config import settings
 _lock = Lock()
 _codes = {}
 _sessions = {}
+_logger = logging.getLogger(__name__)
 
 
 def reviewer_id(contact):
@@ -30,6 +32,7 @@ def reviewer_id(contact):
 def send_code(contact):
     chat_id = reviewer_id(contact)
     if chat_id is None:
+        _logger.warning("Reviewer OTP request did not match a configured contact")
         return
     now = time.monotonic()
     with _lock:
@@ -45,8 +48,14 @@ def send_code(contact):
             timeout=8,
         )
         response.raise_for_status()
-    except httpx.HTTPError:
-        return
+    except httpx.HTTPError as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+        _logger.warning("Telegram OTP delivery failed (%s)", status)
+        with _lock:
+            if _codes.get(contact) == (code, now, 5):
+                _codes.pop(contact)
+    else:
+        _logger.info("Telegram accepted reviewer OTP delivery")
 
 
 def verify_code(contact, code):
@@ -99,7 +108,7 @@ class ReviewerHandler(BaseHTTPRequestHandler):
         if self.path != "/api/reviewer":
             return self.reply(404, {})
         fields = ("id", "animal_name", "animal_id", "status", "next_attempt_at",
-                  "updated_at", "outcome", "cash_fee", "simulated_urgency")
+                  "updated_at", "outcome", "cash_fee")
         cases = [
             {**{key: case[key] for key in fields},
              "observation": case["transcript"] or case["source_text"],
@@ -152,12 +161,12 @@ class ReviewerHandler(BaseHTTPRequestHandler):
             changed = db.quote_cash_fee(case_id, actor, body["rupees"])
         elif self.path == "/api/reviewer/outcome" and body.get("outcome") in ("completed", "follow_up"):
             changed = db.record_outcome(case_id, actor, body["outcome"], only_acknowledger=True)
-        elif self.path == "/api/reviewer/urgency":
-            changed = db.record_simulated_urgency(case_id, actor, body.get("level"))
         else:
             return self.reply(400, {"error": "Invalid action."})
         self.reply(200 if changed else 409, {"ok": changed})
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.WARNING)
+    _logger.setLevel(logging.INFO)
     ThreadingHTTPServer(("127.0.0.1", 8504), ReviewerHandler).serve_forever()

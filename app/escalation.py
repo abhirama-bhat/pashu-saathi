@@ -74,10 +74,14 @@ def _summary(case: dict[str, Any]) -> str:
 
 
 def _targets_for_case(case: dict[str, Any]) -> tuple[tuple[int, ...], str, int]:
-    standard = tuple(dict.fromkeys(getattr(settings, "escalation_chat_ids", ())))
+    farmer_chat_id = case.get("chat_id")
+    standard = tuple(chat_id for chat_id in dict.fromkeys(settings.escalation_chat_ids) if chat_id != farmer_chat_id)
     if case.get("contact_priority") != "priority":
         return standard, "standard", 0
-    priority = tuple(dict.fromkeys(getattr(settings, "urgent_escalation_chat_ids", ())))
+    priority = tuple(
+        chat_id for chat_id in dict.fromkeys(getattr(settings, "urgent_escalation_chat_ids", ()))
+        if chat_id != farmer_chat_id
+    )
     targets = tuple(dict.fromkeys((*priority, *standard)))
     return targets, "priority", len(priority)
 
@@ -95,7 +99,8 @@ async def send_attempt(application: Any, case_id: str) -> str:
     cutoff = os.getenv("TELEGRAM_ROLEPLAY_PHOTOS_AFTER")
     assessment = None
     photo = None
-    if cutoff and route == "standard" and case["source"].startswith("telegram_") and case["created_at"] >= cutoff:
+    vision_allowed = not getattr(settings, "open_farmer_registration", False) or case["chat_id"] in settings.allowed_chat_ids
+    if vision_allowed and cutoff and route == "standard" and case["source"].startswith("telegram_") and case["created_at"] >= cutoff:
         attachments = db.case_attachments(case_id)
         if len(attachments) == 1 and attachments[0]["media_type"] == "image":
             photo = attachments[0]

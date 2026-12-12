@@ -24,7 +24,6 @@ from telegram.ext import (
 from app import db
 from app.config import ROOT, settings
 from app.escalation import emergency_contacts_text, queue_human_review
-from app.identity import suggest_matches
 from app.intents import classify_voice_query
 from app.language import SUPPORTED_LANGUAGES, current_language, ui, use_language
 from app.pipeline import confirm_facts, process_text, process_transcript, revise_transcript, transcription_failure
@@ -146,7 +145,6 @@ def _clear_setup_state(context: ContextTypes.DEFAULT_TYPE) -> None:
         "report_flow_token",
         "awaiting_reminder_animal",
         "reminder_animal_id",
-        "adding_reference_photo_for",
         "awaiting_fact_confirmation_case_id",
         "awaiting_fact_confirmation_revision",
         "awaiting_transcript_correction_case_id",
@@ -187,7 +185,7 @@ def _animal_name_matches(value: str) -> list[dict]:
     if not normalized:
         return []
     return [
-        row for row in db.list_animals(db.ensure_demo_household())
+        row for row in db.list_animals(_farmer_household())
         if _normalize_choice(row["nickname"]) == normalized
     ]
 
@@ -326,7 +324,7 @@ async def _show_help(update: Update) -> None:
 async def _start_report_flow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     token = uuid.uuid4().hex[:10]
     context.user_data["report_flow_token"] = token
-    animals = db.list_animals(db.ensure_demo_household())
+    animals = db.list_animals(_farmer_household())
     context.user_data["awaiting_report_animal"] = True
     await _show_step(update, ui(
         "ವರದಿಗಾಗಿ ಪ್ರಾಣಿಯನ್ನು ಆರಿಸಿ ಅಥವಾ ಹೊಸ ಪ್ರಾಣಿಯನ್ನು ಸೇರಿಸಿ.",
@@ -347,7 +345,7 @@ async def _show_reminder_menu(update: Update) -> None:
 
 
 async def _start_reminder_flow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    records = db.list_animals(db.ensure_demo_household())
+    records = db.list_animals(_farmer_household())
     if not records:
         await _show_step(
             update,
@@ -363,7 +361,7 @@ async def _start_reminder_flow(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def _send_herd_summary(update: Update) -> None:
-    household_id = db.ensure_demo_household()
+    household_id = _farmer_household()
     household = next((item for item in db.list_households() if item["id"] == household_id), None)
     animals = db.list_animals(household_id)
     count = household.get("herd_size_estimate", 0) if household else 0
@@ -409,7 +407,7 @@ async def _show_case_status_list(update: Update) -> None:
 def _history_keyboard() -> InlineKeyboardMarkup:
     buttons = [
         [InlineKeyboardButton(f"{row['nickname']} · #{row['id']}", callback_data=f"history-animal:{row['id']}")]
-        for row in db.list_animals(db.ensure_demo_household())
+        for row in db.list_animals(_farmer_household())
     ]
     buttons.append([InlineKeyboardButton(ui("ಎಲ್ಲಾ ನನ್ನ ವರದಿಗಳು", "All my reports"), callback_data="history-all")])
     buttons.append([_home_button()])
@@ -481,7 +479,7 @@ async def _accept_herd_setup_reply(
             await _reply_step(message, ui("ಹಿಂಡಿನ ಅಂದಾಜನ್ನು 0 ರಿಂದ 10000ರೊಳಗಿನ ಸಂಖ್ಯೆಯಾಗಿ ಕಳುಹಿಸಿ.", "Send an approximate herd count from 0 to 10,000."), reply_markup=_cancel_setup_keyboard())
             return True
         context.user_data.pop("awaiting_herd_count", None)
-        db.set_herd_size(db.ensure_demo_household(), count, actor=actor)
+        db.set_herd_size(_farmer_household(), count, actor=actor)
         await _reply_step(message, render("herd_count_saved", count=str(count)), reply_markup=_herd_actions())
         return True
 
@@ -491,11 +489,11 @@ async def _accept_herd_setup_reply(
             await _reply_step(message, ui("ಪ್ರಾಣಿಗೆ 1 ರಿಂದ 64 ಅಕ್ಷರಗಳ ಸರಳ ಹೆಸರು ಕಳುಹಿಸಿ.", "Use a name between 1 and 64 characters."), reply_markup=_cancel_setup_keyboard())
             return True
         context.user_data.pop("awaiting_animal_nickname", None)
-        animal_id = db.create_animal(db.ensure_demo_household(), nickname)
+        animal_id = db.create_animal(_farmer_household(), nickname)
         if context.user_data.pop("registering_report_animal", False):
             await _select_report_animal(update, context, {"id": animal_id, "nickname": nickname}, actor)
         else:
-            await _show_animal_saved(message, animal_id, nickname)
+            await _show_animal_saved(message, nickname)
         return True
 
     return False
@@ -552,7 +550,7 @@ async def _accept_report_animal_choice(
         await _reply_step(update.effective_message,
             ui("ಈ ಹೆಸರಿನ ಒಂದಕ್ಕಿಂತ ಹೆಚ್ಚು ಪ್ರಾಣಿಗಳಿವೆ. ಕೆಳಗಿನ ಬಟನ್‌ಗಳಲ್ಲಿ ಸರಿಯಾದದನ್ನು ಆರಿಸಿ.", "More than one animal has that name. Tap the correct animal below."),
             reply_markup=_report_animal_keyboard(
-                context.user_data["report_flow_token"], db.list_animals(db.ensure_demo_household()),
+                context.user_data["report_flow_token"], db.list_animals(_farmer_household()),
             ),
         )
         return True
@@ -591,7 +589,7 @@ async def _accept_reminder_animal_choice(
     if len(matches) != 1:
         await _reply_step(update.effective_message,
             ui("ಪ್ರಾಣಿ ಹೆಸರನ್ನು ಸ್ಪಷ್ಟವಾಗಿ ಗುರುತಿಸಲಾಗಲಿಲ್ಲ. ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ ಅಥವಾ ನೋಂದಾಯಿತ ಹೆಸರನ್ನು ಧ್ವನಿಯಲ್ಲಿ ಹೇಳಿ.", "I couldn't match that name to one animal. Tap a name below or say the registered name."),
-            reply_markup=_reminder_animal_keyboard(db.list_animals(db.ensure_demo_household())),
+            reply_markup=_reminder_animal_keyboard(db.list_animals(_farmer_household())),
         )
         return True
     await _select_reminder_animal(update, context, matches[0], "spoken_or_typed_name")
@@ -615,7 +613,7 @@ async def _accept_reminder_spec(
     try:
         due_date = datetime.strptime(parts[0].strip(".,"), "%Y-%m-%d").date()
         animal = db.get_animal(int(animal_id))
-        if not animal or animal["household_id"] != db.ensure_demo_household():
+        if not animal or animal["household_id"] != _farmer_household():
             raise ValueError
         local_due = datetime.combine(due_date, time(hour=9), tzinfo=ZoneInfo("Asia/Kolkata"))
         due_at = local_due.astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -630,13 +628,26 @@ async def _accept_reminder_spec(
     return True
 
 
+_farmer_chat: ContextVar[int | None] = ContextVar("farmer_chat", default=None)
+
+
+def _farmer_household() -> int:
+    chat_id = _farmer_chat.get()
+    if chat_id is None or settings.allowed_chat_ids == (chat_id,):
+        return db.ensure_demo_household()
+    return db.telegram_household(chat_id)
+
+
 def _allowed(update: Update) -> bool:
     chat = update.effective_chat
     return bool(
         chat
         and getattr(chat, "type", None) == "private"
-        and len(settings.allowed_chat_ids) == 1
-        and chat.id == settings.allowed_chat_ids[0]
+        and not _is_reviewer_chat(chat.id)
+        and (
+            settings.allowed_chat_ids == (chat.id,)
+            or getattr(settings, "open_farmer_registration", False)
+        )
     )
 
 
@@ -646,14 +657,19 @@ def _with_chat_language(handler):
         if not _allowed(update):
             await handler(update, context)
             return
-        with use_language(db.chat_language(update.effective_chat.id)):
-            await handler(update, context)
+        chat_id = update.effective_chat.id
+        token = _farmer_chat.set(chat_id)
+        try:
+            with use_language(db.chat_language(chat_id)):
+                await handler(update, context)
+        finally:
+            _farmer_chat.reset(token)
 
     return localized
 
 
 def _has_demo_data_consent() -> bool:
-    household_id = db.ensure_demo_household()
+    household_id = _farmer_household()
     record = db.data_processing_consent(household_id)
     return bool(
         record
@@ -678,6 +694,7 @@ def _data_consent_text() -> str:
     return ui(
         "ಇದು ಪರೀಕ್ಷಾ ಮೂಲಮಾದರಿ; ಪಶುವೈದ್ಯಕೀಯ ಸೇವೆಯಲ್ಲ. ಮುಂದುವರಿದರೆ ಈ ಖಾಸಗಿ ಡೆಮೋ ಖಾತೆಗೆ "
         "ನೀವು ಕಳುಹಿಸುವ ಪಠ್ಯ, ಪ್ರತಿಲಿಪಿ ಮತ್ತು ಫೋಟೋಗಳನ್ನು ಸ್ಥಳೀಯ ಡೇಟಾಬೇಸ್‌ನಲ್ಲಿ ಉಳಿಸಬಹುದು. "
+        "ಕಳುಹಿಸಿದ ವರದಿಗಳನ್ನು ಡೆಮೋ ಪರಿಶೀಲಕರೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಲಾಗುತ್ತದೆ. "
         "ಧ್ವನಿ ಫೈಲ್ ಸಂಸ್ಕರಣೆಯ ನಂತರ ತಾತ್ಕಾಲಿಕವಾಗಿ ಅಳಿಸಲಾಗುತ್ತದೆ. ಹೊಸ, ಕ್ಯಾಶ್ ಇಲ್ಲದ ಪ್ರತಿಲಿಪಿಯನ್ನು "
         "ಅಂಶಗಳ ಹೊರತೆಗೆಯುವಿಕೆಗೆ Lyzr ಗೆ ಕಳುಹಿಸಬಹುದು. Telegram ತನ್ನ ಚಾಟ್/ಮಾಧ್ಯಮದ ಪ್ರತಿಗಳನ್ನು "
         "ತನ್ನದೇ ನಿಯಮಗಳಂತೆ ಉಳಿಸಬಹುದು. ನಿಜವಾದ ವ್ಯಕ್ತಿ ಅಥವಾ ಪ್ರಾಣಿಯ ಮಾಹಿತಿಗೆ ಮಾಲೀಕರ ಮತ್ತು ಧ್ವನಿ "
@@ -685,6 +702,7 @@ def _data_consent_text() -> str:
         "ಒಪ್ಪದಿದ್ದರೆ ಬಾಟ್ ಬಳಕೆ ನಿಲ್ಲುತ್ತದೆ. /privacy ಮೂಲಕ ವಿವರಗಳು ಮತ್ತು ಅಳಿಸುವ ಆಯ್ಕೆಗಳನ್ನು ನೋಡಿ.",
         "This is a demo prototype. It does not provide veterinary care, diagnosis, treatment, or urgency ratings. "
         "If you continue, the text, transcripts, and photos you send in this private demo chat may be stored locally. "
+        "Submitted reports are shared with configured demo reviewers. "
         "Temporary audio is deleted after processing. New transcripts may be sent to Lyzr to extract quotes. "
         "Telegram may retain messages and media under its own policies. Use demo data, or get explicit permission from "
         "the animal owner and the speaker before sharing their information.\n\n"
@@ -713,12 +731,23 @@ async def _require_demo_consent(update: Update) -> bool:
     return False
 
 
+def _is_reviewer_chat(chat_id: int | None) -> bool:
+    return chat_id in (
+        *getattr(settings, "escalation_chat_ids", ()),
+        *getattr(settings, "urgent_escalation_chat_ids", ()),
+    )
+
+
 def _is_escalation_actor(update: Update) -> bool:
     chat = update.effective_chat
-    allowed_contacts = set(settings.escalation_chat_ids) | set(
-        getattr(settings, "urgent_escalation_chat_ids", ())
+    return bool(chat and chat.type == "private" and _is_reviewer_chat(chat.id))
+
+
+def _reviewer_dashboard_button() -> InlineKeyboardButton:
+    return InlineKeyboardButton(
+        "🌐 Open reviewer dashboard / ಡ್ಯಾಶ್‌ಬೋರ್ಡ್",
+        url="https://pashu-saathi-reviewer.vercel.app/",
     )
-    return bool(chat and chat.type == "private" and chat.id in allowed_contacts)
 
 
 def _review_outcome_keyboard(case_id: str) -> InlineKeyboardMarkup:
@@ -793,21 +822,27 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if chat.type != "private":
         await _reply_step(update.message, ui("ದಯವಿಟ್ಟು ಬೋಟಿಗೆ ಖಾಸಗಿ ಚಾಟ್‌ನಲ್ಲಿ /start ಕಳುಹಿಸಿ.", "Please send /start in a private chat with the bot."))
         return
-    if len(settings.allowed_chat_ids) > 1:
+    if len(settings.allowed_chat_ids) > 1 and not getattr(settings, "open_farmer_registration", False):
         await _reply_step(update.message,
             "ಈ ಪ್ರೋಟೋಟೈಪ್ ಒಂದೇ caretaker ಖಾಸಗಿ ಖಾತೆಯ single-household demo ಆಗಿದೆ. "
             "ALLOWED_TELEGRAM_CHAT_IDS ನಲ್ಲಿ ಒಂದೇ caretaker chat ID ಇರಲಿ; simulated contacts ಅನ್ನು ESCALATION_CHAT_IDS ನಲ್ಲಿ ಪ್ರತ್ಯೇಕವಾಗಿ ಇಡಿ."
         )
         return
-    if not _allowed(update) and _is_escalation_actor(update):
+    if _is_escalation_actor(update):
         pending = db.pending_review_ids(f"simulated_team_member:{chat.id}")
-        text = "Simulated reviewer / ಸಿಮ್ಯುಲೇಟೆಡ್ ಸಂಪರ್ಕ"
+        text = (
+            "Simulated reviewer / ಸಿಮ್ಯುಲೇಟೆಡ್ ಸಂಪರ್ಕ\n"
+            f"Dashboard login ID / ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ಲಾಗಿನ್ ಐಡಿ: {chat.id}\n"
+            "Enter this ID on the dashboard. The sign-in code will arrive in this chat."
+        )
+        rows = [[_reviewer_dashboard_button()]]
         if pending:
-            rows = [[InlineKeyboardButton(case_id, callback_data=f"contact_review:{case_id}")] for case_id in pending]
-            await _reply_step(update.message, text + "\nChoose a report to record its outcome.",
-                              reply_markup=InlineKeyboardMarkup(rows))
+            rows.extend([InlineKeyboardButton(case_id, callback_data=f"contact_review:{case_id}")]
+                        for case_id in pending)
+            text += "\nChoose a report to record its outcome."
         else:
-            await _reply_step(update.message, text + "\nYou're ready. New reports will appear here with an Acknowledge button.")
+            text += "\nYou're ready. New reports will appear here with an Acknowledge button."
+        await _reply_step(update.message, text, reply_markup=InlineKeyboardMarkup(rows))
         return
     if not _allowed(update):
         await _reply_step(update.message,
@@ -865,7 +900,7 @@ async def consent_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await _reply_step(update.message, ui("ಬಳಕೆ: /consent on ಅಥವಾ /consent off", "Use /consent on or /consent off."))
         return
     accepted = choice == "on"
-    db.set_data_processing_consent(db.ensure_demo_household(), accepted, DATA_CONSENT_VERSION)
+    db.set_data_processing_consent(_farmer_household(), accepted, DATA_CONSENT_VERSION)
     if accepted:
         await _reply_step(update.message, ui("ಡೆಮೋ ಡೇಟಾ ಬಳಕೆಯ ಒಪ್ಪಿಗೆ ದಾಖಲಿಸಲಾಗಿದೆ. ವಿವರಗಳಿಗೆ /privacy ಬಳಸಿ.", "Your demo data consent was recorded. See /privacy for details."), reply_markup=_main_menu())
     else:
@@ -901,7 +936,7 @@ async def delete_case_content_command(update: Update, context: ContextTypes.DEFA
 async def delete_reference_photos_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _allowed(update) or not update.message:
         return
-    removed, file_failures = db.delete_reference_photos(db.ensure_demo_household())
+    removed, file_failures = db.delete_reference_photos(_farmer_household())
     suffix = " Some local photo files could not be removed; operator review is required." if file_failures else ""
     await _reply_step(update.message,
         ui(
@@ -963,18 +998,17 @@ async def register_herd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     except ValueError:
         await _reply_step(update.message, ui("ಎಣಿಕೆ 0 ರಿಂದ 10000ರೊಳಗಿನ ಪೂರ್ಣ ಸಂಖ್ಯೆ ಆಗಿರಲಿ.", "Enter a whole number from 0 to 10,000."))
         return
-    household_id = db.ensure_demo_household()
+    household_id = _farmer_household()
     db.set_herd_size(household_id, count)
     await _reply_step(update.message, render("herd_count_saved", count=str(count)))
 
 
-async def _show_animal_saved(message, animal_id: int, nickname: str) -> None:
+async def _show_animal_saved(message, nickname: str) -> None:
     await _reply_step(
         message,
         ui(f"{nickname} ಉಳಿಸಲಾಗಿದೆ.", f"Saved {nickname}."),
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton(ui("ಮುಗಿದಿದೆ", "Done"), callback_data="menu:herd")],
-            [InlineKeyboardButton(ui("ಗುರುತಿನ ಫೋಟೋ ಸೇರಿಸಿ (ಐಚ್ಛಿಕ)", "Add a photo (optional)"), callback_data=f"reference-photo:{animal_id}")],
         ]),
     )
 
@@ -989,9 +1023,9 @@ async def add_animal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         context.user_data["awaiting_animal_nickname"] = True
         await _reply_step(update.message, ui("ಪ್ರಾಣಿಗೆ 1 ರಿಂದ 64 ಅಕ್ಷರಗಳ ಸರಳ ಹೆಸರು ಕಳುಹಿಸಿ.", "Send the animal’s name in 1 to 64 characters."), reply_markup=_cancel_setup_keyboard())
         return
-    household_id = db.ensure_demo_household()
-    animal_id = db.create_animal(household_id, nickname)
-    await _show_animal_saved(update.message, animal_id, nickname)
+    household_id = _farmer_household()
+    db.create_animal(household_id, nickname)
+    await _show_animal_saved(update.message, nickname)
 
 
 async def _save_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Path | None:
@@ -1016,28 +1050,16 @@ async def photo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     path = await _save_photo(update, context)
     if not path:
         return
-    registering = context.user_data.get("adding_reference_photo_for")
     prior_photo = context.user_data.get("pending_report_photo")
-    if not registering and prior_photo and Path(prior_photo).is_file():
+    if prior_photo and Path(prior_photo).is_file():
         path.unlink(missing_ok=True)
         if context.user_data.get("report_animal_id"):
             await _submit_pending_photo_report(update, context)
         else:
             await _start_report_flow(update, context)
         return
-    registering = context.user_data.pop("adding_reference_photo_for", None)
-    if registering:
-        db.add_animal_photo(int(registering), path)
-        animal = db.get_animal(int(registering))
-        name = animal["nickname"] if animal else str(registering)
-        await _reply_step(update.message, f"Reference photo saved for {name}.")
-        return
-
     # Keep an intake photo pending until the caretaker selects its profile.
     context.user_data["pending_report_photo"] = str(path)
-    photo_token = uuid.uuid4().hex[:10]
-
-    context.user_data["pending_report_photo_token"] = photo_token
     if not context.user_data.get("report_animal_id"):
         await _start_report_flow(update, context)
         return
@@ -1063,7 +1085,6 @@ async def _submit_pending_photo_report(update: Update, context: ContextTypes.DEF
     )
     db.add_case_attachment(case_id, Path(photo_path))
     context.user_data.pop("pending_report_photo", None)
-    context.user_data.pop("pending_report_photo_token", None)
     context.user_data.pop("awaiting_report_animal", None)
     context.user_data.pop("report_flow_token", None)
     db.log_event("photo_only_report_created", case_id=case_id, actor="caretaker")
@@ -1081,7 +1102,6 @@ async def _submit_pending_photo_report(update: Update, context: ContextTypes.DEF
 
 def _attach_pending_photo(context: ContextTypes.DEFAULT_TYPE, case_id: str) -> None:
     path_value = context.user_data.pop("pending_report_photo", None)
-    context.user_data.pop("pending_report_photo_token", None)
     if not path_value:
         return
     path = Path(path_value)
@@ -1361,9 +1381,9 @@ async def _retry_with_choices(
     if data.get("awaiting_fact_confirmation_case_id"):
         keyboard = _report_review_keyboard(data["awaiting_fact_confirmation_case_id"], data["awaiting_fact_confirmation_revision"])
     elif data.get("awaiting_report_animal"):
-        keyboard = _report_animal_keyboard(data["report_flow_token"], db.list_animals(db.ensure_demo_household()))
+        keyboard = _report_animal_keyboard(data["report_flow_token"], db.list_animals(_farmer_household()))
     elif data.get("awaiting_reminder_animal"):
-        keyboard = _reminder_animal_keyboard(db.list_animals(db.ensure_demo_household()))
+        keyboard = _reminder_animal_keyboard(db.list_animals(_farmer_household()))
     elif data.get("awaiting_herd_count") or data.get("awaiting_animal_nickname"):
         keyboard = _cancel_setup_keyboard()
     else:
@@ -1695,7 +1715,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if data in {"privacy:accept", "privacy:decline"}:
         accepted = data == "privacy:accept"
-        db.set_data_processing_consent(db.ensure_demo_household(), accepted, DATA_CONSENT_VERSION)
+        db.set_data_processing_consent(_farmer_household(), accepted, DATA_CONSENT_VERSION)
         await query.answer()
         if accepted:
             await _edit_step(query,
@@ -1771,7 +1791,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await _edit_step(query, ui("ಪ್ರಾಣಿ ಆಯ್ಕೆ ಮಾನ್ಯವಲ್ಲ.", "This animal choice is invalid."))
             return
         animal = db.get_animal(animal_id)
-        if not animal or animal["household_id"] != db.ensure_demo_household():
+        if not animal or animal["household_id"] != _farmer_household():
             await _edit_step(query, ui("ಪ್ರಾಣಿ ದಾಖಲೆ ಕಂಡುಬಂದಿಲ್ಲ.", "We couldn't find the animal."))
             return
         await _show_step(update, _history_text(update.effective_chat.id, animal_id), reply_markup=_home_keyboard())
@@ -1793,65 +1813,6 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if data.startswith("correct:"):
         case_id, _, revision = data.split(":", 1)[1].partition(":")
         await _start_report_correction(update, context, case_id, revision or "1")
-        return
-
-    if data.startswith("reference-photo:"):
-        try:
-            animal_id = int(data.split(":", 1)[1])
-        except ValueError:
-            await _edit_step(query, ui("ಪ್ರಾಣಿ ಆಯ್ಕೆ ಮಾನ್ಯವಲ್ಲ.", "This animal choice is invalid."))
-            return
-        animal = db.get_animal(animal_id)
-        if not animal or animal["household_id"] != db.ensure_demo_household():
-            await _edit_step(query, ui("ಪ್ರಾಣಿ ದಾಖಲೆ ಕಂಡುಬಂದಿಲ್ಲ.", "We couldn't find the animal."))
-            return
-        _clear_setup_state(context)
-        context.user_data["adding_reference_photo_for"] = animal_id
-        await _show_step(
-            update,
-            ui(f"{animal['nickname']} ಗುರುತಿಗಾಗಿ ಫೋಟೋ ಕಳುಹಿಸಿ.", f"Send an identity photo for {animal['nickname']}."),
-            reply_markup=_herd_actions(),
-        )
-        return
-
-    if data.startswith("photo-submit:"):
-        token = data.split(":", 1)[1]
-        if token != context.user_data.get("pending_report_photo_token"):
-            await _edit_step(query, ui("ಈ ಫೋಟೋ ಆಯ್ಕೆ ಹಳೆಯದು. ಇತ್ತೀಚಿನ ಫೋಟೋವನ್ನು ಸಲ್ಲಿಸಲು ಅದರ ಸಂದೇಶದಲ್ಲಿರುವ ಬಟನ್ ಬಳಸಿ.", "This photo option is out of date. Use the button on the latest photo."))
-            return
-        await _submit_pending_photo_report(update, context)
-        return
-
-    if data.startswith("photo-suggest:"):
-        token = data.split(":", 1)[1]
-        if token != context.user_data.get("pending_report_photo_token"):
-            await _edit_step(query, ui("ಈ ಫೋಟೋ ಆಯ್ಕೆ ಹಳೆಯದು. ಇತ್ತೀಚಿನ ಫೋಟೋ ಸಂದೇಶವನ್ನು ಬಳಸಿ.", "This photo option is out of date. Use the latest photo."))
-            return
-        photo_path = context.user_data.get("pending_report_photo")
-        if not photo_path or not Path(photo_path).is_file():
-            await _edit_step(query, ui("ಫೋಟೋ ಲಭ್ಯವಿಲ್ಲ. ಮತ್ತೆ ಫೋಟೋ ಕಳುಹಿಸಿ ಅಥವಾ ಧ್ವನಿ ವರದಿ ನೀಡಿ.", "The photo is unavailable. Send it again or send a voice report."))
-            return
-        await _edit_step(query, ui("ಐಚ್ಛಿಕ CLIP ಗುರುತು ಸಲಹೆಗಳನ್ನು ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ. ಇದು ವರದಿಯನ್ನು ತಡೆಯುವುದಿಲ್ಲ.", "Checking for animal matches. You can still send your report."))
-        try:
-            matches = await asyncio.to_thread(suggest_matches, Path(photo_path), 3, db.ensure_demo_household())
-        except Exception as exc:
-            logger.warning("CLIP suggestion unavailable: %s", type(exc).__name__)
-            await _edit_step(query,
-                ui("CLIP ಸಲಹೆ ಲಭ್ಯವಿಲ್ಲ. ಪ್ರಾಣಿಯನ್ನು ಗುರುತಿಸದೆ ಫೋಟೋ ಕಳುಹಿಸಬಹುದು.", "Photo matching is unavailable. You can still send the photo for review."),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(ui("ಫೋಟೋವನ್ನು ಮಾನವ ವಿಮರ್ಶೆಗೆ ಕಳುಹಿಸಿ", "Send photo for human review"), callback_data=f"photo-submit:{token}")]]),
-            )
-            return
-        keyboard = [
-            [InlineKeyboardButton(
-                ui(f"ಬಹುಶಃ {item['nickname']} — ದೃಢೀಕರಿಸಿ", f"Is this {item['nickname']}?"),
-                callback_data=f"match:{item['animal_id']}:{token}",
-            )]
-            for item in matches
-        ]
-        keyboard.append([InlineKeyboardButton(ui("ಈ ಯಾವುದೂ ಅಲ್ಲ", "None of these"), callback_data=f"match:none:{token}")])
-        keyboard.append([InlineKeyboardButton(ui("ಗುರುತು ಇಲ್ಲದೆ ಫೋಟೋ ಕಳುಹಿಸಿ", "Send without identifying the animal"), callback_data=f"photo-submit:{token}")])
-        text = ui("ಹೊಂದಾಣಿಕೆಗಳು ಕೇವಲ ಸಲಹೆಗಳು. ಪ್ರಾಣಿ ಫೋಟೋಗಳಿಲ್ಲದಿದ್ದರೂ ಫೋಟೋವನ್ನು ಮಾನವ ವಿಮರ್ಶೆಗೆ ಕಳುಹಿಸಬಹುದು.", "These are suggested matches. You can also send the photo without choosing one.") if matches else ui("ಹೊಂದಾಣಿಕೆಗಾಗಿ ಪ್ರಾಣಿ ಫೋಟೋಗಳು ನೋಂದಾಯಿಸಿಲ್ಲ. ಗುರುತು ಇಲ್ಲದೆ ಫೋಟೋವನ್ನು ಮಾನವ ವಿಮರ್ಶೆಗೆ ಕಳುಹಿಸಬಹುದು.", "No matching reference photos are available. You can still send the photo for human review.")
-        await _edit_step(query, text, reply_markup=InlineKeyboardMarkup(keyboard))
         return
 
     if data.startswith("report-animal:"):
@@ -1876,7 +1837,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await _edit_step(query, ui("ಆಯ್ಕೆ ಮಾನ್ಯವಲ್ಲ. ಮತ್ತೆ /report ಬಳಸಿ.", "This option is invalid. Use /report to start again."))
             return
         animal = db.get_animal(animal_id)
-        if not animal or animal["household_id"] != db.ensure_demo_household():
+        if not animal or animal["household_id"] != _farmer_household():
             await _retry_with_choices(update, context, ui("ಈ ಪ್ರಾಣಿಯ ದಾಖಲೆ ಸಿಗಲಿಲ್ಲ. ಪಟ್ಟಿಯಲ್ಲಿ ಮತ್ತೊಂದು ಆಯ್ಕೆ ಮಾಡಿ.", "We couldn't find this animal. Choose another option below."))
             return
         await _select_report_animal(update, context, animal, "button")
@@ -1893,39 +1854,10 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await _edit_step(query, ui("ಪ್ರಾಣಿ ಆಯ್ಕೆ ಮಾನ್ಯವಲ್ಲ.", "This animal choice is invalid."))
             return
         animal = db.get_animal(animal_id)
-        if not animal or animal["household_id"] != db.ensure_demo_household():
+        if not animal or animal["household_id"] != _farmer_household():
             await _edit_step(query, ui("ಪ್ರಾಣಿ ದಾಖಲೆ ಕಂಡುಬಂದಿಲ್ಲ.", "We couldn't find the animal."))
             return
         await _select_reminder_animal(update, context, animal, "button")
-        return
-
-    if data.startswith("match:"):
-        parts = data.split(":")
-        if len(parts) != 3 or parts[2] != context.user_data.get("pending_report_photo_token"):
-            await _edit_step(query, ui("ಈ ಫೋಟೋ ಹೊಂದಾಣಿಕೆ ಆಯ್ಕೆ ಹಳೆಯದು. ಇತ್ತೀಚಿನ ಫೋಟೋ ಸಂದೇಶವನ್ನು ಬಳಸಿ.", "This match is out of date. Use the latest photo."))
-            return
-        choice, token = parts[1], parts[2]
-        if choice == "none":
-            context.user_data.pop("report_animal_id", None)
-            await _edit_step(query,
-                ui("ಪ್ರಾಣಿಯನ್ನು ಗುರುತಿಸಲಾಗಿಲ್ಲ. ಗುರುತು ಇಲ್ಲದೆಯೂ ಫೋಟೋ ಕಳುಹಿಸಬಹುದು.", "The animal is unidentified. You can still send the photo."),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(ui("ಫೋಟೋವನ್ನು ಮಾನವ ವಿಮರ್ಶೆಗೆ ಕಳುಹಿಸಿ", "Send photo for human review"), callback_data=f"photo-submit:{token}")]]),
-            )
-            return
-        animal_id = int(choice)
-        animal = db.get_animal(animal_id)
-        if not animal or animal["household_id"] != db.ensure_demo_household():
-            await _edit_step(query, ui("ಪ್ರಾಣಿ ದಾಖಲೆ ಕಂಡುಬಂದಿಲ್ಲ. ಗುರುತು ಇಲ್ಲದೆಯೂ ವರದಿ ಕಳುಹಿಸಬಹುದು.", "We couldn't find the animal. You can still send the report."))
-            return
-        context.user_data["report_animal_id"] = animal_id
-        db.log_event("clip_suggestion_caretaker_confirmed", actor="caretaker", payload={"animal_id": animal_id})
-        await _edit_step(query,
-            ui(
-                f"ನೀವು {animal['nickname']} ಅನ್ನು ಈ ಫೋಟೋಗೆ ಹೊಂದುವ ಸೂಚನೆಯಾಗಿ ದೃಢೀಕರಿಸಿದ್ದೀರಿ. ಇದು ಗುರುತಿನ ಖಾತರಿ ಅಥವಾ ರೋಗನಿರ್ಣಯವಲ್ಲ.",
-                f"You selected {animal['nickname']} for this photo. You can now send it for human review.",
-            ),
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(ui("ಫೋಟೋವನ್ನು ಮಾನವ ವಿಮರ್ಶೆಗೆ ಕಳುಹಿಸಿ", "Send photo for human review"), callback_data=f"photo-submit:{token}")]]),
-        )
         return
 
     if data.startswith(("confirm:", "reject:")):
@@ -2000,7 +1932,7 @@ async def add_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         due_date = datetime.strptime(context.args[1], "%Y-%m-%d").date()
         kind = context.args[2].lower()
         animal = db.get_animal(animal_id)
-        if kind not in {"vaccination", "breeding"} or not animal or animal["household_id"] != db.ensure_demo_household():
+        if kind not in {"vaccination", "breeding"} or not animal or animal["household_id"] != _farmer_household():
             raise ValueError
         local_due = datetime.combine(due_date, time(hour=9), tzinfo=ZoneInfo("Asia/Kolkata"))
         due_at = local_due.astimezone(timezone.utc).isoformat(timespec="seconds")

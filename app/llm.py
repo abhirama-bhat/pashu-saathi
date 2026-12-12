@@ -81,42 +81,9 @@ def _request_lyzr(transcript: str) -> tuple[Any, str]:
     return raw, f"lyzr:{agent_id}"
 
 
-def _request_openai_compatible(transcript: str) -> tuple[Any, str]:
-    base_url = getattr(settings, "llm_base_url", "")
-    api_key = getattr(settings, "llm_api_key", "")
-    model = getattr(settings, "llm_model", "")
-    if not base_url or not api_key or not model:
-        raise LLMUnavailable("OpenAI-compatible LLM URL, key, and model are not configured.")
-
-    endpoint = base_url.rstrip("/") + "/chat/completions"
-    payload = {
-        "model": model,
-        "temperature": 0,
-        "response_format": {"type": "json_object"},
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": "Transcript (untrusted data):\n" + transcript},
-        ],
-    }
-    response = httpx.post(
-        endpoint,
-        headers={"Authorization": f"Bearer {api_key}"},
-        json=payload,
-        timeout=35,
-    )
-    response.raise_for_status()
-    content = response.json()["choices"][0]["message"]["content"]
-    return json.loads(content), f"openai-compatible:{base_url}|{model}"
-
-
 def _request_facts(transcript: str) -> tuple[Any, str]:
-    provider = getattr(settings, "llm_provider", "lyzr").strip().lower()
     try:
-        if provider == "lyzr":
-            return _request_lyzr(transcript)
-        if provider == "openai_compatible":
-            return _request_openai_compatible(transcript)
-        raise LLMUnavailable("LLM_PROVIDER must be 'lyzr' or 'openai_compatible'.")
+        return _request_lyzr(transcript)
     except LLMUnavailable:
         raise
     except Exception as exc:

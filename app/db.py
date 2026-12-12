@@ -53,6 +53,10 @@ def init_db() -> None:
                 chat_id INTEGER PRIMARY KEY,
                 language TEXT NOT NULL CHECK(language IN ('kn', 'en'))
             );
+            CREATE TABLE IF NOT EXISTS telegram_households (
+                chat_id INTEGER PRIMARY KEY,
+                household_id INTEGER NOT NULL UNIQUE REFERENCES households(id)
+            );
             CREATE TABLE IF NOT EXISTS animals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 household_id INTEGER NOT NULL REFERENCES households(id),
@@ -209,6 +213,21 @@ def ensure_demo_household() -> int:
     return household_id
 
 
+def telegram_household(chat_id: int) -> int:
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT household_id FROM telegram_households WHERE chat_id=?", (chat_id,)).fetchone()
+        if row:
+            return int(row["household_id"])
+        household = conn.execute(
+            "INSERT INTO households(name,cooperative_consent,created_at) VALUES(?,0,?)",
+            ("Telegram household", now_iso()),
+        )
+        household_id = int(household.lastrowid)
+        conn.execute("INSERT INTO telegram_households VALUES(?,?)", (chat_id, household_id))
+        return household_id
+
+
 def list_households() -> list[dict[str, Any]]:
     with connection() as conn:
         rows = conn.execute("SELECT * FROM households ORDER BY id").fetchall()
@@ -234,19 +253,6 @@ def set_chat_language(chat_id: int, language: str) -> None:
         )
 
 
-def create_household(name: str, consent: bool = False, herd_size_estimate: int = 0) -> int:
-    herd_size_estimate = max(0, int(herd_size_estimate))
-    timestamp = now_iso()
-    with connection() as conn:
-        cur = conn.execute(
-            "INSERT INTO households(name,herd_size_estimate,cooperative_consent,consent_at,created_at) VALUES(?,?,?,?,?)",
-            (name.strip(), herd_size_estimate, int(consent), timestamp if consent else None, timestamp),
-        )
-        household_id = int(cur.lastrowid)
-    log_event("household_created", actor="demo_operator", payload={"household_id": household_id, "herd_size_estimate": herd_size_estimate})
-    return household_id
-
-
 def set_herd_size(household_id: int, count: int, actor: str = "caretaker") -> None:
     count = int(count)
     if count < 0:
@@ -256,15 +262,6 @@ def set_herd_size(household_id: int, count: int, actor: str = "caretaker") -> No
         if cur.rowcount == 0:
             raise ValueError("Household does not exist.")
     log_event("herd_size_estimate_updated", actor=actor, payload={"household_id": household_id, "count": count})
-
-
-def set_consent(household_id: int, consent: bool) -> None:
-    with connection() as conn:
-        conn.execute(
-            "UPDATE households SET cooperative_consent=?,consent_at=? WHERE id=?",
-            (int(consent), now_iso(), household_id),
-        )
-    log_event("cooperative_consent_changed", actor="demo_operator", payload={"household_id": household_id, "consent": consent})
 
 
 def data_processing_consent(household_id: int) -> dict[str, Any] | None:
@@ -303,12 +300,6 @@ def create_animal(household_id: int, nickname: str, age_band: str = "unknown", n
         animal_id = int(cur.lastrowid)
     log_event("animal_registered", actor="caretaker", payload={"animal_id": animal_id, "nickname": nickname.strip()})
     return animal_id
-
-
-def add_animal_photo(animal_id: int, path: Path) -> None:
-    with connection() as conn:
-        conn.execute("INSERT INTO animal_photos(animal_id,path,created_at) VALUES(?,?,?)", (animal_id, str(path), now_iso()))
-    log_event("animal_photo_added", actor="caretaker", payload={"animal_id": animal_id})
 
 
 def list_animals(household_id: int | None = None) -> list[dict[str, Any]]:
@@ -371,23 +362,6 @@ def get_animal(animal_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def animal_photos(animal_id: int | None = None, household_id: int | None = None) -> list[dict[str, Any]]:
-    query = "SELECT p.*,a.nickname,a.household_id FROM animal_photos p JOIN animals a ON a.id=p.animal_id"
-    conditions: list[str] = []
-    args: list[Any] = []
-    if animal_id is not None:
-        conditions.append("p.animal_id=?")
-        args.append(animal_id)
-    if household_id is not None:
-        conditions.append("a.household_id=?")
-        args.append(household_id)
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
-    with connection() as conn:
-        rows = conn.execute(query + " ORDER BY p.id", tuple(args)).fetchall()
-    return [dict(row) for row in rows]
-
-
 def create_case(
     *,
     chat_id: int | None,
@@ -437,21 +411,6 @@ def add_case_transcript_version(case_id: str, chat_id: int, source: str, transcr
     )
 
 
-def add_human_contact(display_name: str, role: str = "demo contact", simulated: bool = True) -> int:
-    name = display_name.strip()
-    if not name:
-        raise ValueError("Contact name is required.")
-    with connection() as conn:
-        priority = int(conn.execute("SELECT COALESCE(MAX(priority),0)+1 FROM human_contacts WHERE active=1").fetchone()[0])
-        cur = conn.execute(
-            "INSERT INTO human_contacts(display_name,role,priority,simulated,created_at) VALUES(?,?,?,?,?)",
-            (name, role.strip() or "demo contact", priority, int(simulated), now_iso()),
-        )
-        contact_id = int(cur.lastrowid)
-    log_event("human_contact_added", actor="demo_operator", payload={"contact_id": contact_id, "simulated": simulated})
-    return contact_id
-
-
 def add_case_attachment(case_id: str, path: Path, media_type: str = "image") -> None:
     with connection() as conn:
         conn.execute(
@@ -467,43 +426,6 @@ def case_attachments(case_id: str) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def list_human_contacts(active_only: bool = True) -> list[dict[str, Any]]:
-    query = "SELECT * FROM human_contacts"
-    if active_only:
-        query += " WHERE active=1"
-    query += " ORDER BY priority,id"
-    with connection() as conn:
-        rows = conn.execute(query).fetchall()
-    return [dict(row) for row in rows]
-
-
-def deactivate_human_contact(contact_id: int) -> bool:
-    with connection() as conn:
-        cur = conn.execute("UPDATE human_contacts SET active=0 WHERE id=? AND active=1", (contact_id,))
-        changed = cur.rowcount > 0
-    if changed:
-        log_event("human_contact_deactivated", actor="demo_operator", payload={"contact_id": contact_id})
-    return changed
-
-
-def add_emergency_contact(display_name: str, phone_number: str) -> int:
-    name = " ".join(display_name.split())
-    phone = " ".join(phone_number.split())
-    if not name or len(name) > 80:
-        raise ValueError("Contact label must contain 1 to 80 characters.")
-    if not phone or len(phone) > 32 or any(character not in "+-() 0123456789" for character in phone):
-        raise ValueError("Phone number may contain digits, spaces, +, -, ( and ) only.")
-    with connection() as conn:
-        priority = int(conn.execute("SELECT COALESCE(MAX(priority),0)+1 FROM emergency_contacts WHERE active=1").fetchone()[0])
-        cur = conn.execute(
-            "INSERT INTO emergency_contacts(display_name,phone_number,priority,created_at) VALUES(?,?,?,?)",
-            (name, phone, priority, now_iso()),
-        )
-        contact_id = int(cur.lastrowid)
-    log_event("emergency_contact_added", actor="demo_operator", payload={"contact_id": contact_id})
-    return contact_id
-
-
 def list_emergency_contacts(active_only: bool = True) -> list[dict[str, Any]]:
     query = "SELECT * FROM emergency_contacts"
     if active_only:
@@ -512,15 +434,6 @@ def list_emergency_contacts(active_only: bool = True) -> list[dict[str, Any]]:
     with connection() as conn:
         rows = conn.execute(query).fetchall()
     return [dict(row) for row in rows]
-
-
-def deactivate_emergency_contact(contact_id: int) -> bool:
-    with connection() as conn:
-        cur = conn.execute("UPDATE emergency_contacts SET active=0 WHERE id=? AND active=1", (contact_id,))
-        changed = cur.rowcount > 0
-    if changed:
-        log_event("emergency_contact_deactivated", actor="demo_operator", payload={"contact_id": contact_id})
-    return changed
 
 
 def update_case(case_id: str, **fields: Any) -> None:
@@ -605,21 +518,6 @@ def delete_case_content(case_id: str, chat_id: int) -> tuple[bool, int, int]:
         },
     )
     return True, len(attachments), files_unavailable
-
-
-def list_cases(limit: int = 100) -> list[dict[str, Any]]:
-    with connection() as conn:
-        rows = conn.execute(
-            """SELECT c.*,a.nickname AS animal_name FROM cases c
-               LEFT JOIN animals a ON a.id=c.animal_id ORDER BY c.created_at DESC LIMIT ?""",
-            (limit,),
-        ).fetchall()
-    items = []
-    for row in rows:
-        item = dict(row)
-        item["facts"] = json.loads(item.pop("facts_json") or "{}")
-        items.append(item)
-    return items
 
 
 def list_cases_for_chat(chat_id: int, *, animal_id: int | None = None, limit: int = 10) -> list[dict[str, Any]]:
@@ -714,10 +612,7 @@ def reviewer_cases(actor: str) -> list[dict[str, Any]]:
         rows = conn.execute(
             f"""SELECT cases.*, animals.nickname AS animal_name,
                 (SELECT json_extract(payload_json,'$.rupees') FROM events
-                 WHERE case_id=cases.id AND event_type='cash_fee_quoted') AS cash_fee,
-                (SELECT json_extract(payload_json,'$.level') FROM events
-                 WHERE case_id=cases.id AND event_type='simulated_urgency_recorded'
-                 ORDER BY id DESC LIMIT 1) AS simulated_urgency
+                 WHERE case_id=cases.id AND event_type='cash_fee_quoted') AS cash_fee
                 FROM cases
                 LEFT JOIN animals ON animals.id=cases.animal_id
                 WHERE acknowledged_by=? OR
@@ -729,16 +624,24 @@ def reviewer_cases(actor: str) -> list[dict[str, Any]]:
 
 
 def next_demo_photo(after: str) -> dict[str, Any] | None:
+    open_registration = getattr(settings, "open_farmer_registration", False)
+    allowed_chats = settings.allowed_chat_ids if open_registration else ()
+    scope = ""
+    if open_registration:
+        if not allowed_chats:
+            return None
+        scope = "AND c.chat_id IN (" + ",".join("?" for _ in allowed_chats) + ")"
     with connection() as conn:
         photo = conn.execute(
-            """SELECT p.id,p.path FROM case_attachments p
+            f"""SELECT p.id,p.path FROM case_attachments p
                JOIN cases c ON c.id=p.case_id
                LEFT JOIN demo_photo_assessments a ON a.attachment_id=p.id
                WHERE p.media_type='image' AND p.created_at>=? AND a.attachment_id IS NULL
                  AND c.status='routing_pending' AND c.created_at>=?
                  AND c.source GLOB 'telegram_*' AND c.contact_priority!='priority'
+                 {scope}
                ORDER BY p.id LIMIT 1""",
-            (after, after),
+            (after, after, *allowed_chats),
         ).fetchone()
     return dict(photo) if photo else None
 
@@ -761,46 +664,6 @@ def demo_photo_assessments(case_id: str, after: str) -> list[dict[str, Any]]:
             (case_id, after),
         ).fetchall()
     return [json.loads(row["assessment_json"]) if row["assessment_json"] else {"status": "pending"} for row in rows]
-
-
-def pending_demo_photo_notifications() -> list[dict[str, Any]]:
-    with connection() as conn:
-        rows = conn.execute(
-            f"""WITH candidates AS (
-                    SELECT cases.id AS case_id, p.id AS attachment_id, a.assessment_json,
-                           COALESCE(cases.acknowledged_by, {_CURRENT_REVIEWER}) AS reviewer
-                    FROM demo_photo_assessments a
-                    JOIN case_attachments p ON p.id=a.attachment_id
-                    JOIN cases ON cases.id=p.case_id
-                    WHERE json_extract(a.assessment_json,'$.status')='ready'
-                )
-                SELECT candidates.*,
-                       (SELECT json_extract(p.payload_json,'$.message_id') FROM events p
-                        WHERE p.case_id=candidates.case_id AND p.event_type='escalation_photo_sent'
-                        AND json_extract(p.payload_json,'$.attachment_id')=candidates.attachment_id
-                        AND json_extract(p.payload_json,'$.reviewer_actor')=candidates.reviewer
-                        ORDER BY p.id DESC LIMIT 1) AS photo_message_id
-                FROM candidates WHERE reviewer LIKE 'simulated_team_member:%'
-                AND NOT EXISTS (
-                    SELECT 1 FROM events e WHERE e.case_id=candidates.case_id
-                    AND e.event_type='demo_photo_notification_sent' AND e.actor=candidates.reviewer
-                    AND json_extract(e.payload_json,'$.attachment_id')=candidates.attachment_id
-                ) ORDER BY attachment_id LIMIT 20"""
-        ).fetchall()
-    return [dict(row) for row in rows]
-
-
-def record_simulated_urgency(case_id: str, actor: str, level: str) -> bool:
-    if level not in ("emergency", "urgent", "routine", "uncertain"):
-        return False
-    with connection() as conn:
-        changed = conn.execute(
-            """INSERT INTO events(case_id,event_type,actor,payload_json,created_at)
-               SELECT id,'simulated_urgency_recorded',?,?,? FROM cases
-               WHERE id=? AND acknowledged_by=? AND status='acknowledged'""",
-            (actor, json.dumps({"level": level}), now_iso(), case_id, actor),
-        )
-    return changed.rowcount == 1
 
 
 def quote_cash_fee(case_id: str, actor: str, rupees: int) -> bool:
@@ -941,28 +804,6 @@ def recover_interrupted_reminder_sends() -> int:
     return len(reminder_ids)
 
 
-def retry_reminder(reminder_id: int) -> bool:
-    with connection() as conn:
-        cur = conn.execute(
-            "UPDATE reminders SET status='scheduled',due_at=? WHERE id=? AND status IN ('send_failed','delivery_uncertain','sending')",
-            (now_iso(), reminder_id),
-        )
-        changed = cur.rowcount > 0
-    if changed:
-        log_event("reminder_manual_retry_queued", actor="demo_operator", payload={"reminder_id": reminder_id})
-    return changed
-
-
-def list_reminders(limit: int = 100) -> list[dict[str, Any]]:
-    with connection() as conn:
-        rows = conn.execute(
-            """SELECT r.*,a.nickname FROM reminders r JOIN animals a ON a.id=r.animal_id
-               ORDER BY r.due_at DESC LIMIT ?""",
-            (limit,),
-        ).fetchall()
-    return [dict(row) for row in rows]
-
-
 def list_reminders_for_chat(chat_id: int, limit: int = 50) -> list[dict[str, Any]]:
     with connection() as conn:
         rows = conn.execute(
@@ -998,25 +839,6 @@ def put_cache(cache_key: str, transcript: str, prompt_version: str, model: str, 
                VALUES(?,?,?,?,?,?)""",
             (cache_key, transcript, prompt_version, model, json.dumps(facts, ensure_ascii=False), now_iso()),
         )
-
-
-def cooperative_rows() -> list[dict[str, Any]]:
-    with connection() as conn:
-        rows = conn.execute(
-            """SELECT h.name AS household,a.nickname AS animal,'case completed' AS service_record,
-                      c.updated_at AS completed_at
-               FROM cases c JOIN animals a ON a.id=c.animal_id
-               JOIN households h ON h.id=a.household_id
-               WHERE h.cooperative_consent=1 AND c.status='closed' AND c.outcome='completed'
-               UNION ALL
-               SELECT h.name AS household,a.nickname AS animal,'vaccination reminder completed' AS service_record,
-                      r.completed_at AS completed_at
-               FROM reminders r JOIN animals a ON a.id=r.animal_id
-               JOIN households h ON h.id=a.household_id
-               WHERE h.cooperative_consent=1 AND r.status='completed' AND r.kind='vaccination'
-               ORDER BY completed_at DESC"""
-        ).fetchall()
-    return [dict(row) for row in rows]
 
 
 def events_for_case(case_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:

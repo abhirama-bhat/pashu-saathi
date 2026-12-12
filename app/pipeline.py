@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 from app import db
 from app.llm import extract_facts
-from app.transcription import transcribe_kannada
 
 
 def _finish_case(
@@ -46,19 +44,6 @@ def _finish_case(
             payload={"error_type": type(exc).__name__},
         )
         return {"case_id": case_id, "transcript": transcript, "facts": {}, "cache_hit": False, "error": str(exc)}
-
-
-def process_voice(audio_path: Path, *, chat_id: int, animal_id: int | None) -> dict[str, Any]:
-    try:
-        transcription = transcribe_kannada(audio_path)
-        if transcription.review_reasons:
-            raise ValueError("The transcript needs caretaker review.")
-    except Exception as exc:
-        return transcription_failure(chat_id=chat_id, animal_id=animal_id, error=exc)
-
-    result = process_transcript(transcription.text, chat_id=chat_id, animal_id=animal_id, source="telegram_voice")
-    db.log_event("transcription_completed", case_id=result["case_id"], actor="local_whisper", payload={"language": "kn"})
-    return result
 
 
 def transcription_failure(*, chat_id: int, animal_id: int | None, error: Exception) -> dict[str, Any]:
