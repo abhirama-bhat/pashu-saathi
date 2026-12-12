@@ -38,7 +38,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("pashu_saathi.bot")
 
 MAX_TELEGRAM_FILE_BYTES = 20 * 1024 * 1024
-DATA_CONSENT_VERSION = "demo-data-v1"
+DATA_CONSENT_VERSION = "demo-data-v2"
 VOICE_OR_TAP = "ಆಯ್ಕೆಯನ್ನು ಒತ್ತಿ ಅಥವಾ ಅದರ ಹೆಸರನ್ನು ಧ್ವನಿ ಸಂದೇಶದಲ್ಲಿ ಹೇಳಿ."
 HUMAN_HELP_LABEL = "ಈಗ ಮಾನವ ಸಹಾಯ ಬೇಕು"
 UNKNOWN_ANIMAL_LABEL = "ನೋಂದಾಯಿಸಿಲ್ಲ / ಖಚಿತವಿಲ್ಲ"
@@ -695,6 +695,7 @@ def _data_consent_text() -> str:
         "ಇದು ಪರೀಕ್ಷಾ ಮೂಲಮಾದರಿ; ಪಶುವೈದ್ಯಕೀಯ ಸೇವೆಯಲ್ಲ. ಮುಂದುವರಿದರೆ ಈ ಖಾಸಗಿ ಡೆಮೋ ಖಾತೆಗೆ "
         "ನೀವು ಕಳುಹಿಸುವ ಪಠ್ಯ, ಪ್ರತಿಲಿಪಿ ಮತ್ತು ಫೋಟೋಗಳನ್ನು ಸ್ಥಳೀಯ ಡೇಟಾಬೇಸ್‌ನಲ್ಲಿ ಉಳಿಸಬಹುದು. "
         "ಕಳುಹಿಸಿದ ವರದಿಗಳನ್ನು ಡೆಮೋ ಪರಿಶೀಲಕರೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಲಾಗುತ್ತದೆ. "
+        "ಸಾಮಾನ್ಯ ಫೋಟೋ ವರದಿಯನ್ನು ಸ್ಥಳೀಯ AI ಮಾದರಿ ವಿಶ್ಲೇಷಿಸಬಹುದು. ಅದರ ಪರಿಶೀಲಿಸದ ಫಲಿತಾಂಶಗಳನ್ನು ಪರಿಶೀಲಕರಿಗೆ ಮಾತ್ರ ತೋರಿಸಲಾಗುತ್ತದೆ. "
         "ಧ್ವನಿ ಫೈಲ್ ಸಂಸ್ಕರಣೆಯ ನಂತರ ತಾತ್ಕಾಲಿಕವಾಗಿ ಅಳಿಸಲಾಗುತ್ತದೆ. ಹೊಸ, ಕ್ಯಾಶ್ ಇಲ್ಲದ ಪ್ರತಿಲಿಪಿಯನ್ನು "
         "ಅಂಶಗಳ ಹೊರತೆಗೆಯುವಿಕೆಗೆ Lyzr ಗೆ ಕಳುಹಿಸಬಹುದು. Telegram ತನ್ನ ಚಾಟ್/ಮಾಧ್ಯಮದ ಪ್ರತಿಗಳನ್ನು "
         "ತನ್ನದೇ ನಿಯಮಗಳಂತೆ ಉಳಿಸಬಹುದು. ನಿಜವಾದ ವ್ಯಕ್ತಿ ಅಥವಾ ಪ್ರಾಣಿಯ ಮಾಹಿತಿಗೆ ಮಾಲೀಕರ ಮತ್ತು ಧ್ವನಿ "
@@ -703,6 +704,7 @@ def _data_consent_text() -> str:
         "This is a demo prototype. It does not provide veterinary care, diagnosis, treatment, or urgency ratings. "
         "If you continue, the text, transcripts, and photos you send in this private demo chat may be stored locally. "
         "Submitted reports are shared with configured demo reviewers. "
+        "A local AI model may analyse standard photo reports and share its unverified findings with the reviewer. "
         "Temporary audio is deleted after processing. New transcripts may be sent to Lyzr to extract quotes. "
         "Telegram may retain messages and media under its own policies. Use demo data, or get explicit permission from "
         "the animal owner and the speaker before sharing their information.\n\n"

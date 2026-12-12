@@ -100,7 +100,9 @@ async def send_attempt(application: Any, case_id: str) -> str:
     assessment = None
     photo = None
     vision_allowed = (
-        not getattr(settings, "open_farmer_registration", False) or case["chat_id"] in settings.photo_analysis_chat_ids
+        not getattr(settings, "open_farmer_registration", False)
+        or getattr(settings, "analyze_registered_farmer_photos", False)
+        or case["chat_id"] in settings.photo_analysis_chat_ids
     )
     if cutoff and route == "standard" and case["source"].startswith("telegram_") and case["created_at"] >= cutoff:
         attachments = db.case_attachments(case_id)

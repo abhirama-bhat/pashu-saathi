@@ -624,10 +624,13 @@ def reviewer_cases(actor: str) -> list[dict[str, Any]]:
 
 
 def next_demo_photo(after: str) -> dict[str, Any] | None:
-    open_registration = getattr(settings, "open_farmer_registration", False)
-    allowed_chats = settings.photo_analysis_chat_ids if open_registration else ()
+    restrict_to_test_chats = (
+        getattr(settings, "open_farmer_registration", False)
+        and not getattr(settings, "analyze_registered_farmer_photos", False)
+    )
+    allowed_chats = settings.photo_analysis_chat_ids if restrict_to_test_chats else ()
     scope = ""
-    if open_registration:
+    if restrict_to_test_chats:
         if not allowed_chats:
             return None
         scope = "AND c.chat_id IN (" + ",".join("?" for _ in allowed_chats) + ")"
