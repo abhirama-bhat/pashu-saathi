@@ -4,17 +4,19 @@ Pashu Saathi is a Kannada-first hackathon prototype for livestock reporting and 
 
 [Open the reviewer dashboard](https://pashu-saathi-reviewer.vercel.app/)
 
-## Reviewer enrollment
+## How vets get access
 
-Reviewer access is invite-only. The Pashu Saathi team enrolls vets directly or through dairy cooperatives and shares the Telegram bot with them. Enrolled reviewers use their own registered Telegram account. There is no self-sign-up for reviewers.
+We go to the vets ourselves or work with dairy cooperatives to get them set up. Once we add a vet, we share the Telegram bot with them. They send `/start` from the account we registered, copy their chat ID into the dashboard, and sign in with the code they get on Telegram. Vets can’t sign themselves up.
 
-### Hackathon judge access
+### For the hackathon demo
 
-Judge access is separate from vet onboarding. Before submitting, confirm the organizer-approved way to enroll judges as demo reviewers, assign them a fictional test case, and share the confirmed Telegram bot link through the submission instructions. Never publish chat IDs, one-time codes, or tokens.
+We’ll use a demo reviewer and a sample case, separate from real vet onboarding. Before submitting, confirm how the judges will get demo access and which bot link we can share. Keep chat IDs, sign-in codes and tokens out of the submission.
 
-Copy into the submission instructions once the link and enrollment route are confirmed:
+**What to put in HackCulture once access is confirmed:**
 
-> For reviewer access, [insert approved demo enrollment instructions]. From your enrolled Telegram account, open [insert confirmed bot link] and send `/start` for your chat ID. On the [reviewer dashboard](https://pashu-saathi-reviewer.vercel.app/), enter your chat ID and the code Telegram sends you. Open the assigned fictional case and acknowledge it. In the team’s dry run, confirm the test farmer receives the status update.
+> To try the reviewer side, [how to get demo access]. Open [Telegram bot link] and send `/start` to get your chat ID. Enter it on the [reviewer dashboard](https://pashu-saathi-reviewer.vercel.app/) and use the code you get on Telegram. Open the sample case and tap **Acknowledge**.
+
+Before we submit, one of us should try those steps without extra instructions and check that the test farmer gets the update on Telegram.
 
 ## How the demo works
 
