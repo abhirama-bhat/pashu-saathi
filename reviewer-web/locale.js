@@ -15,8 +15,8 @@ const kannada = {
   'Verify and sign in': 'ಕೋಡ್ ಪರಿಶೀಲಿಸಿ ಪ್ರವೇಶಿಸಿ',
   'Request another code': 'ಮತ್ತೊಂದು ಕೋಡ್ ಕೇಳಿ',
   'Need help signing in?': 'ಪ್ರವೇಶಿಸಲು ಸಹಾಯ ಬೇಕೇ?',
-  'Open the Pashu Saathi Telegram bot from your registered account. If the code doesn’t arrive, check your chat ID and request another code after one minute.':
-    'ನೋಂದಾಯಿತ ಖಾತೆಯಿಂದ ಪಶು ಸಾಥಿ ಟೆಲಿಗ್ರಾಂ ಬಾಟ್ ತೆರೆಯಿರಿ. ಕೋಡ್ ಬರದಿದ್ದರೆ, ನಿಮ್ಮ ಚಾಟ್ ಐಡಿ ಪರಿಶೀಲಿಸಿ ಒಂದು ನಿಮಿಷದ ನಂತರ ಮತ್ತೆ ಕೋಡ್ ಕೇಳಿ.',
+  'Reviewer access is invite-only. If the Pashu Saathi team has enrolled you, open the Telegram bot they shared and send /start to find your chat ID. Enter it here to get your sign-in code. If the code doesn’t arrive, check your chat ID and try again after one minute.':
+    'ಆಹ್ವಾನಿತ ವಿಮರ್ಶಕರಿಗೆ ಮಾತ್ರ ಪ್ರವೇಶ. ಪಶು ಸಾಥಿ ತಂಡ ನಿಮ್ಮನ್ನು ನೋಂದಾಯಿಸಿದ್ದರೆ, ಅವರು ಹಂಚಿದ ಟೆಲಿಗ್ರಾಂ ಬಾಟ್ ತೆರೆದು ನಿಮ್ಮ ಚಾಟ್ ಐಡಿ ನೋಡಲು /start ಕಳುಹಿಸಿ. ಪ್ರವೇಶ ಕೋಡ್ ಪಡೆಯಲು ಆ ಐಡಿಯನ್ನು ಇಲ್ಲಿ ನಮೂದಿಸಿ. ಕೋಡ್ ಬರದಿದ್ದರೆ, ನಿಮ್ಮ ಚಾಟ್ ಐಡಿ ಪರಿಶೀಲಿಸಿ ಒಂದು ನಿಮಿಷದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
   'Open cases': 'ತೆರೆದ ವರದಿಗಳು',
   'Animal history': 'ಪ್ರಾಣಿಯ ಇತಿಹಾಸ',
   'Reviewer guide': 'ವಿಮರ್ಶಕರ ಮಾರ್ಗದರ್ಶಿ',
