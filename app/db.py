@@ -539,7 +539,7 @@ def pending_cases(now: str | None = None) -> list[dict[str, Any]]:
     with connection() as conn:
         rows = conn.execute(
             """SELECT * FROM cases
-               WHERE source NOT GLOB 'whatsapp_*' AND ((status='routing_pending' AND next_attempt_at IS NULL)
+               WHERE source GLOB 'telegram_*' AND ((status='routing_pending' AND next_attempt_at IS NULL)
                   OR (status IN ('awaiting_human_ack','delivery_unconfirmed')
                       AND next_attempt_at IS NOT NULL AND next_attempt_at<=?))
                ORDER BY COALESCE(next_attempt_at,created_at)""",
@@ -579,7 +579,7 @@ def recover_interrupted_escalation_sends() -> int:
     """Make crash-interrupted contact sends explicitly uncertain and retryable."""
     with connection() as conn:
         rows = conn.execute(
-            "SELECT id FROM cases WHERE status='sending_contact' AND source NOT GLOB 'whatsapp_*'"
+            "SELECT id FROM cases WHERE status='sending_contact' AND source GLOB 'telegram_*'"
         ).fetchall()
         case_ids = [str(row["id"]) for row in rows]
         for case_id in case_ids:

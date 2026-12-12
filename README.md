@@ -14,6 +14,19 @@ Pashu Saathi is a Kannada-first hackathon prototype for livestock reporting and 
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    Farmer([Farmer]) -->|Report| Bot[Telegram bot on Azure]
+    Bot -->|Status and cash quote| Farmer
+    Bot -->|Telegram alert| Reviewer([Reviewer])
+    Reviewer -->|Review the case| Web[Reviewer dashboard on Vercel]
+    Web <-->|Assigned cases and actions| API[Reviewer API on Azure]
+    API -->|Telegram OTP| Reviewer
+    Bot <--> DB[(SQLite case and herd records)]
+    API <--> DB
+    AI[Local photo worker on Azure] <--> DB
+```
+
 | Part | Runs on | What it does |
 |---|---|---|
 | Telegram bot | Azure, `python -m app.bot` | Farmer intake, herd book, reminders, reviewer alerts, and farmer status updates. APScheduler handles background jobs. |
