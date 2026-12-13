@@ -23,7 +23,7 @@ from telegram.ext import (
 )
 
 from app import db, vaccination
-from app.config import ROOT, settings
+from app.config import DEFAULT_REVIEWER_DASHBOARD_URL, ROOT, settings
 from app.escalation import emergency_contacts_text, queue_human_review
 from app.intents import classify_voice_query
 from app.language import SUPPORTED_LANGUAGES, current_language, ui, use_language
@@ -788,7 +788,7 @@ def _is_escalation_actor(update: Update) -> bool:
 def _reviewer_dashboard_button() -> InlineKeyboardButton:
     return InlineKeyboardButton(
         "🌐 Open reviewer dashboard / ಡ್ಯಾಶ್‌ಬೋರ್ಡ್",
-        url="https://pashu-saathi-reviewer.vercel.app/",
+        url=getattr(settings, "reviewer_dashboard_url", DEFAULT_REVIEWER_DASHBOARD_URL),
     )
 
 

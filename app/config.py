@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
+DEFAULT_REVIEWER_DASHBOARD_URL = "https://pashu-saathi-reviewer.vercel.app/"
 
 
 def _ids(name: str) -> tuple[int, ...]:
@@ -26,6 +27,7 @@ class Settings:
     rules_path: Path = ROOT / "data" / "rules.json"
     templates_path: Path = ROOT / "data" / "templates.json"
     telegram_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    reviewer_dashboard_url: str = os.getenv("REVIEWER_DASHBOARD_URL", "").strip() or DEFAULT_REVIEWER_DASHBOARD_URL
     allowed_chat_ids: tuple[int, ...] = _ids("ALLOWED_TELEGRAM_CHAT_IDS")
     photo_analysis_chat_ids: tuple[int, ...] = _ids("PHOTO_ANALYSIS_CHAT_IDS") or allowed_chat_ids
     analyze_registered_farmer_photos: bool = os.getenv("ANALYZE_REGISTERED_FARMER_PHOTOS", "").strip() == "1"
