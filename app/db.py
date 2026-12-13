@@ -185,6 +185,15 @@ def init_db() -> None:
                 decided_by TEXT,
                 UNIQUE(cooperative_id, nominee_chat_id)
             );
+            CREATE TABLE IF NOT EXISTS managed_stakeholders (
+                chat_id INTEGER PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('reviewer','cooperative')),
+                enabled INTEGER NOT NULL,
+                vip INTEGER NOT NULL,
+                reviewer_ids_json TEXT NOT NULL,
+                areas_json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS vaccination_campaigns (
                 id INTEGER PRIMARY KEY, owner TEXT NOT NULL, area TEXT NOT NULL,
                 vaccine TEXT NOT NULL, venue TEXT NOT NULL, starts_at TEXT NOT NULL,
@@ -930,6 +939,46 @@ def decide_reviewer_recommendation(recommendation_id: int, admin_id: int, decisi
             (decision, f"admin:{admin_id}", now_iso(), recommendation_id),
         )
     return row.rowcount == 1
+
+
+def managed_stakeholders(chat_id: int | None = None, role: str | None = None) -> list[dict[str, Any]]:
+    with connection() as conn:
+        rows = conn.execute(
+            """SELECT * FROM managed_stakeholders
+               WHERE (? IS NULL OR chat_id=?) AND (? IS NULL OR role=?) ORDER BY display_name,chat_id""",
+            (chat_id, chat_id, role, role),
+        ).fetchall()
+    return [
+        {**{key: row[key] for key in ("chat_id", "display_name", "role", "enabled", "vip")},
+         "reviewer_ids": json.loads(row["reviewer_ids_json"]), "areas": json.loads(row["areas_json"])}
+        for row in rows
+    ]
+
+
+def save_managed_stakeholder(account: dict[str, Any], admin: int) -> bool:
+    account_id = account["chat_id"]
+    values = (
+        account_id, account["display_name"], account["role"], account["enabled"], account["vip"],
+        json.dumps(account["reviewer_ids"]), json.dumps(account["areas"]),
+    )
+    with connection() as conn:
+        changed = conn.execute(
+            """INSERT INTO managed_stakeholders VALUES(?,?,?,?,?,?,?)
+               ON CONFLICT(chat_id) DO UPDATE SET display_name=excluded.display_name,
+               enabled=excluded.enabled,vip=excluded.vip,reviewer_ids_json=excluded.reviewer_ids_json,
+               areas_json=excluded.areas_json WHERE managed_stakeholders.role=excluded.role""",
+            values,
+        )
+        if changed.rowcount != 1:
+            return False
+        conn.execute(
+            "INSERT INTO events(event_type,actor,payload_json,created_at) VALUES(?,?,?,?)",
+            ("stakeholder_account_saved", f"admin:{admin}", json.dumps({
+                "chat_id": account_id, "role": account["role"], "enabled": account["enabled"],
+                "vip": account["vip"], "reviewer_ids": account["reviewer_ids"], "areas": account["areas"],
+            }), now_iso()),
+        )
+    return True
 
 
 def reviewer_cases(actor: str) -> list[dict[str, Any]]:

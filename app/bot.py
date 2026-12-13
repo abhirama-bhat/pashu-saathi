@@ -22,7 +22,7 @@ from telegram.ext import (
     filters,
 )
 
-from app import db, vaccination
+from app import db, stakeholders, vaccination
 from app.config import DEFAULT_REVIEWER_DASHBOARD_URL, ROOT, settings
 from app.escalation import emergency_contacts_text, queue_human_review
 from app.intents import classify_voice_query
@@ -774,10 +774,8 @@ async def _require_demo_consent(update: Update) -> bool:
 
 
 def _is_reviewer_chat(chat_id: int | None) -> bool:
-    return chat_id in (
-        *getattr(settings, "escalation_chat_ids", ()),
-        *getattr(settings, "urgent_escalation_chat_ids", ()),
-    )
+    regular, priority = stakeholders.reviewer_rosters(settings)
+    return chat_id in (*regular, *priority)
 
 
 def _is_escalation_actor(update: Update) -> bool:

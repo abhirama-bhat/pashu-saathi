@@ -7,7 +7,7 @@ from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from app import db, triage
+from app import db, stakeholders, triage
 from app.config import settings
 from app.language import ui, use_language
 from app.templates import render
@@ -76,11 +76,12 @@ def _summary(case: dict[str, Any]) -> str:
 
 def _targets_for_case(case: dict[str, Any]) -> tuple[tuple[int, ...], str, int]:
     farmer_chat_id = case.get("chat_id")
-    standard = tuple(chat_id for chat_id in dict.fromkeys(settings.escalation_chat_ids) if chat_id != farmer_chat_id)
+    regular, vip = stakeholders.reviewer_rosters(settings)
+    standard = tuple(chat_id for chat_id in regular if chat_id != farmer_chat_id)
     if case.get("contact_priority") != "priority":
         return standard, "standard", 0
     priority = tuple(
-        chat_id for chat_id in dict.fromkeys(getattr(settings, "urgent_escalation_chat_ids", ()))
+        chat_id for chat_id in vip
         if chat_id != farmer_chat_id
     )
     targets = tuple(dict.fromkeys((*priority, *standard)))

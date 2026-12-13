@@ -89,6 +89,10 @@ function renderStaffDashboard() {
   campaigns.hidden = role !== 'cooperative';
   if (role === 'cooperative') renderCampaigns(staffDashboard.areas || [], staffDashboard.campaigns || []);
   renderRecommendations(role, staffDashboard.recommendations || []);
+  const management = byId('stakeholder-management');
+  management.hidden = role !== 'admin' || !staffDashboard.stakeholder_management;
+  management.replaceChildren();
+  if (!management.hidden) renderStakeholders(management, staffDashboard.stakeholders, staffDashboard.reviewer_roster);
   const commissions = byId('commission-register');
   commissions.hidden = role !== 'admin';
   commissions.replaceChildren();
@@ -143,9 +147,108 @@ function renderStaffDashboard() {
   }
 }
 
+function renderStakeholders(section, accounts, roster) {
+  section.append(element('h2', t('Stakeholder accounts')));
+  const form = element('form', '');
+  const fields = {};
+  function field(key, labelText, tag = 'input') {
+    const label = element('label', t(labelText));
+    const control = element(tag, '');
+    label.append(control);
+    form.append(label);
+    fields[key] = control;
+    return label;
+  }
+  field('chatId', 'Telegram chat ID');
+  Object.assign(fields.chatId, {required: true, inputMode: 'numeric', pattern: '[0-9]{1,16}'});
+  field('name', 'Account name');
+  Object.assign(fields.name, {required: true, maxLength: 80});
+  field('role', 'Account role', 'select');
+  for (const role of ['reviewer', 'cooperative']) {
+    const option = element('option', t(role === 'reviewer' ? 'Reviewer' : 'Cooperative'));
+    option.value = role;
+    fields.role.append(option);
+  }
+  field('enabled', 'Account enabled');
+  Object.assign(fields.enabled, {type: 'checkbox', checked: true});
+  const vipLabel = field('vip', 'Priority emergency reviewer');
+  fields.vip.type = 'checkbox';
+  const areasLabel = field('areas', 'Service areas, separated by commas');
+  const reviewersLabel = field('reviewers', 'Associated reviewer IDs', 'select');
+  fields.reviewers.multiple = true;
+  for (const id of roster) {
+    const match = accounts.find(account => account.chat_id === id);
+    const option = element('option', match ? match.display_name + ' · ' + id : String(id));
+    option.value = id;
+    fields.reviewers.append(option);
+  }
+  const consentLabel = field('consent', 'Account holder agreed to participate');
+  Object.assign(fields.consent, {type: 'checkbox', required: true});
+  const syncRole = () => {
+    const reviewer = fields.role.value === 'reviewer';
+    vipLabel.hidden = !reviewer;
+    areasLabel.hidden = reviewersLabel.hidden = reviewer;
+  };
+  fields.role.onchange = syncRole;
+  syncRole();
+  const save = element('button', t('Save account'));
+  form.append(save);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const reviewer = fields.role.value === 'reviewer';
+    const data = {
+      chat_id: Number(fields.chatId.value), display_name: fields.name.value, role: fields.role.value,
+      enabled: fields.enabled.checked, vip: reviewer && fields.vip.checked,
+      areas: reviewer ? [] : fields.areas.value.split(',').map(area => area.trim()).filter(Boolean),
+      reviewer_ids: reviewer ? [] : [...fields.reviewers.selectedOptions].map(option => Number(option.value)),
+      consent_confirmed: fields.consent.checked,
+    };
+    save.disabled = true;
+    try {
+      await request('/stakeholder', data);
+      await load();
+    } catch (error) {
+      byId('staff-notice').textContent = error.message;
+      save.disabled = false;
+    }
+  };
+  section.append(form);
+  for (const account of accounts) {
+    const item = element('article', '');
+    item.append(element('h3', account.display_name), element('p', String(account.chat_id)));
+    item.append(element('p', t(account.enabled ? 'Enabled' : 'Disabled')));
+    const edit = element('button', t('Edit account'));
+    edit.onclick = () => {
+      fields.chatId.value = account.chat_id;
+      fields.chatId.readOnly = true;
+      fields.name.value = account.display_name;
+      fields.role.value = account.role;
+      fields.role.disabled = true;
+      fields.enabled.checked = Boolean(account.enabled);
+      fields.vip.checked = Boolean(account.vip);
+      fields.areas.value = account.areas.join(', ');
+      for (const option of fields.reviewers.options) option.selected = account.reviewer_ids.includes(Number(option.value));
+      fields.consent.required = false;
+      consentLabel.hidden = true;
+      syncRole();
+      fields.name.focus();
+    };
+    item.append(edit);
+    section.append(item);
+  }
+}
+
 function renderRecommendations(role, recommendations) {
   const section = byId('reviewer-recommendations');
-  section.replaceChildren(element('h2', t('Reviewer recommendations')));
+  section.replaceChildren();
+  if (role === 'cooperative' && staffDashboard.associated_reviewers?.length) {
+    const reviewers = element('ul', '');
+    staffDashboard.associated_reviewers.forEach((name, index) => {
+      reviewers.append(element('li', name || (t('Reviewer') + ' ' + (index + 1))));
+    });
+    section.append(element('h2', t('Associated reviewers')), reviewers);
+  }
+  section.append(element('h2', t('Reviewer recommendations')));
   async function send(path, data, button) {
     button.disabled = true;
     try {
@@ -622,5 +725,5 @@ installLanguageSwitch(() => {
 });
 if (auth) load().catch(() => resetSession());
 setInterval(() => {
-  if (auth && !document.hidden && !document.activeElement.closest('.queue, #vaccination-campaigns, #commission-register, #reviewer-recommendations')) load().catch(offline);
+  if (auth && !document.hidden && !document.activeElement.closest('.queue, #staff-dashboard form')) load().catch(offline);
 }, 15000);

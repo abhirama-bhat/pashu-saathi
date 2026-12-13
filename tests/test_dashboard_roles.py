@@ -1,11 +1,13 @@
 import base64
 import io
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from app import reviewer_api as api
+from app import db, escalation, reviewer_api as api
 
 
 class DashboardRoleTests(unittest.TestCase):
@@ -55,3 +57,39 @@ class DashboardRoleTests(unittest.TestCase):
         auth = self.sign_in("202")
         with patch.dict(os.environ, {"STAFF_ACCOUNTS": '{"202":{"chat_id":505,"role":"admin"}}'}):
             self.assertIsNone(api.authenticate(auth))
+
+    def test_admin_can_manage_new_accounts_without_overwriting_bootstrap_roles(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(db, "settings", SimpleNamespace(database_path=directory / "accounts.sqlite3")))
+        self.enterContext(patch.object(escalation, "settings", api.settings))
+        self.enterContext(patch.dict(os.environ, {"MANAGE_STAKEHOLDER_ACCOUNTS": "1"}))
+        db.init_db()
+        admin = self.sign_in("202")
+        cooperative = self.sign_in("303")
+
+        def save(auth, **account):
+            content = api.json.dumps(account).encode()
+            headers = Mock()
+            headers.get.side_effect = {"Authorization": auth, "Content-Length": str(len(content))}.get
+            headers.get_content_type.return_value = "application/json"
+            handler = SimpleNamespace(headers=headers, rfile=io.BytesIO(content), reply=Mock(), path="/api/reviewer/stakeholder")
+            api.ReviewerHandler.do_POST(handler)
+            return handler.reply.call_args.args[0]
+
+        reviewer = {"chat_id": 404, "display_name": "Synthetic reviewer", "role": "reviewer", "enabled": True,
+                    "vip": True, "areas": [], "reviewer_ids": [], "consent_confirmed": True}
+        self.assertEqual(save(cooperative, **reviewer), 403)
+        self.assertEqual(save(admin, **{**reviewer, "chat_id": 101}), 409)
+        self.assertEqual(save(admin, **{**reviewer, "consent_confirmed": False}), 409)
+        self.assertEqual(save(admin, **reviewer), 200)
+        self.assertEqual(escalation._targets_for_case({"chat_id": 999, "contact_priority": "priority"}),
+                         ((404, 101), "priority", 1))
+        new_reviewer = self.sign_in("404")
+        new_cooperative = {**reviewer, "chat_id": 505, "role": "cooperative", "vip": False,
+                           "areas": [" Test   Village "], "reviewer_ids": [404]}
+        self.assertEqual(save(admin, **new_cooperative), 200)
+        self.assertEqual(api.dashboard_account("505"), (505, "cooperative", (404,)))
+        self.assertEqual(api.staff_areas("505"), ("test village",))
+        self.assertEqual(save(admin, **{**reviewer, "enabled": False}), 200)
+        self.assertIsNone(api.authenticate(new_reviewer))
+        self.assertEqual(api.dashboard_account("505"), (505, "cooperative", ()))
