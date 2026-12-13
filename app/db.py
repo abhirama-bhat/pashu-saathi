@@ -170,6 +170,22 @@ def init_db() -> None:
                 collected_paise INTEGER NOT NULL DEFAULT 0 CHECK(collected_paise >= 0),
                 recorded_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS vaccination_campaigns (
+                id INTEGER PRIMARY KEY, owner TEXT NOT NULL, area TEXT NOT NULL,
+                vaccine TEXT NOT NULL, venue TEXT NOT NULL, starts_at TEXT NOT NULL,
+                cancelled INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS vaccination_records (
+                id INTEGER PRIMARY KEY, campaign_id INTEGER NOT NULL REFERENCES vaccination_campaigns(id) ON DELETE CASCADE,
+                animal_id INTEGER NOT NULL REFERENCES animals(id) ON DELETE CASCADE,
+                chat_id INTEGER NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'scheduled',
+                UNIQUE(campaign_id, animal_id, revision)
+            );
+            CREATE TABLE IF NOT EXISTS vaccination_notices (
+                record_id INTEGER NOT NULL REFERENCES vaccination_records(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(record_id, kind)
+            );
             CREATE TABLE IF NOT EXISTS demo_photo_assessments (
                 attachment_id INTEGER PRIMARY KEY REFERENCES case_attachments(id) ON DELETE CASCADE,
                 assessment_json TEXT NOT NULL
@@ -763,6 +779,34 @@ def admin_dashboard_metrics() -> dict[str, int]:
                       (SELECT COALESCE(SUM(collected_paise),0) FROM consultation_commissions) AS collected_paise"""
         ).fetchone()
     return dict(row)
+
+
+def commission_register() -> list[dict[str, Any]]:
+    with connection() as conn:
+        rows = conn.execute(
+            """SELECT case_id,fee_rupees,rate_bps,payable_paise,collected_paise
+               FROM consultation_commissions ORDER BY recorded_at DESC LIMIT 100"""
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def record_commission_collection(case_id: str, admin: str, collected_paise: int) -> bool:
+    if type(collected_paise) is not int or collected_paise < 0:
+        return False
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT payable_paise,collected_paise FROM consultation_commissions WHERE case_id=?",
+                           (case_id,)).fetchone()
+        if not row or collected_paise > row["payable_paise"] or collected_paise == row["collected_paise"]:
+            return False
+        conn.execute("UPDATE consultation_commissions SET collected_paise=? WHERE case_id=?", (collected_paise, case_id))
+        conn.execute(
+            "INSERT INTO events(case_id,event_type,actor,payload_json,created_at) VALUES(?,?,?,?,?)",
+            (case_id, "commission_collection_recorded", admin, json.dumps({
+                "previous_paise": row["collected_paise"], "collected_paise": collected_paise,
+            }), now_iso()),
+        )
+    return True
 
 
 def cooperative_dashboard_metrics(reviewer_chat_ids: tuple[int, ...]) -> dict[str, int]:

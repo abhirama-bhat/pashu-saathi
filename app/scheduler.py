@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from app import db
+from app import db, vaccination
 from app.config import settings
 from app.escalation import send_attempt
 from app.language import ui, use_language
@@ -84,6 +84,7 @@ def start_scheduler(application: Any) -> AsyncIOScheduler:
     scheduler.add_job(_retry_cases, "interval", seconds=5, args=[application], id="retry-escalations", coalesce=True, max_instances=1)
     scheduler.add_job(_send_reminders, "interval", seconds=5, args=[application], id="send-reminders", coalesce=True, max_instances=1)
     scheduler.add_job(_send_review_updates, "interval", seconds=5, args=[application], id="send-review-updates", coalesce=True, max_instances=1)
+    scheduler.add_job(vaccination.send_due, "interval", seconds=60, args=[application], id="vaccination-updates", coalesce=True, max_instances=1)
     scheduler.start()
     db.log_event(
         "apscheduler_started",

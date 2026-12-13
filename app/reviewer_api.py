@@ -12,7 +12,7 @@ from threading import Lock
 
 import httpx
 
-from app import db
+from app import db, vaccination
 from app.config import settings
 
 _lock = Lock()
@@ -42,6 +42,12 @@ def dashboard_account(contact):
         return None
     scope = tuple(sorted({item for item in entry.get("reviewer_chat_ids", []) if type(item) is int and item in roster}))
     return chat_id, role, scope
+
+
+def staff_areas(contact: str) -> tuple[str, ...]:
+    entry = json.loads(os.environ.get("STAFF_ACCOUNTS", "{}")).get(contact, {})
+    return tuple(dict.fromkeys(vaccination.area_key(value) for value in entry.get("areas", [])
+                               if isinstance(value, str) and vaccination.area_key(value)))
 
 
 def send_code(contact):
@@ -123,11 +129,14 @@ class ReviewerHandler(BaseHTTPRequestHandler):
             return self.reply(401, {"error": "Check your contact and access key."})
         if self.path != "/api/reviewer":
             return self.reply(404, {})
-        _, (chat_id, role, scope) = session
+        contact, (chat_id, role, scope) = session
         if role == "admin":
-            return self.reply(200, {"role": role, "metrics": db.admin_dashboard_metrics()})
+            return self.reply(200, {"role": role, "metrics": db.admin_dashboard_metrics(),
+                                    "commissions": db.commission_register()})
         if role == "cooperative":
-            return self.reply(200, {"role": role, "metrics": db.cooperative_dashboard_metrics(scope)})
+            areas = staff_areas(contact)
+            return self.reply(200, {"role": role, "metrics": db.cooperative_dashboard_metrics(scope),
+                                    "areas": areas, "campaigns": vaccination.campaigns(contact, areas)})
         actor = f"simulated_team_member:{chat_id}"
         fields = ("id", "animal_name", "animal_id", "status", "contact_priority", "next_attempt_at",
                   "updated_at", "outcome", "cash_fee")
@@ -179,6 +188,18 @@ class ReviewerHandler(BaseHTTPRequestHandler):
             with _lock:
                 _sessions.pop(contact, None)
             return self.reply(200, {"ok": True})
+        if self.path == "/api/reviewer/vaccination-save" and role == "cooperative":
+            changed = vaccination.save_campaign(contact, staff_areas(contact), body)
+            return self.reply(200 if changed else 409, {"ok": changed})
+        if self.path == "/api/reviewer/vaccination-cancel" and role == "cooperative" and type(body.get("id")) is int:
+            changed = vaccination.cancel_campaign(contact, staff_areas(contact), body["id"])
+            return self.reply(200 if changed else 409, {"ok": changed})
+        if self.path == "/api/reviewer/commission" and role == "admin":
+            case_id = body.get("id")
+            changed = isinstance(case_id, str) and len(case_id) <= 32 and db.record_commission_collection(
+                case_id, f"admin:{chat_id}", body.get("collected_paise"),
+            )
+            return self.reply(200 if changed else 409, {"ok": changed})
         if role != "reviewer":
             return self.reply(403, {"error": "Reviewer access required."})
         actor = f"simulated_team_member:{chat_id}"

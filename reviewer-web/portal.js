@@ -82,6 +82,117 @@ function renderStaffDashboard() {
     metric.append(element('strong', value), ' ', element('span', t(label)));
     return metric;
   }));
+  const campaigns = byId('vaccination-campaigns');
+  campaigns.hidden = role !== 'cooperative';
+  if (role === 'cooperative') renderCampaigns(staffDashboard.areas || [], staffDashboard.campaigns || []);
+  const commissions = byId('commission-register');
+  commissions.hidden = role !== 'admin';
+  commissions.replaceChildren();
+  if (role === 'admin') {
+    commissions.append(element('h2', t('Commission register')));
+    for (const row of staffDashboard.commissions || []) {
+      const form = element('form', '');
+      const label = element('label', row.case_id + ' · ' + currency(row.payable_paise) + ' · ' + t('Collected in rupees'));
+      const amount = element('input', '');
+      amount.type = 'number';
+      amount.min = '0';
+      amount.max = String(row.payable_paise / 100);
+      amount.step = '0.01';
+      amount.value = String(row.collected_paise / 100);
+      amount.required = true;
+      label.append(amount);
+      const save = element('button', t('Record collection'));
+      form.append(label, save);
+      form.onsubmit = async event => {
+        event.preventDefault();
+        save.disabled = true;
+        try {
+          await request('/commission', {id: row.case_id, collected_paise: Math.round(amount.valueAsNumber * 100)});
+          await load();
+        } catch (error) {
+          byId('staff-notice').textContent = error.message;
+          save.disabled = false;
+        }
+      };
+      commissions.append(form);
+    }
+  }
+}
+
+function renderCampaigns(areas, records) {
+  const section = byId('vaccination-campaigns');
+  section.replaceChildren(element('h2', t('Vaccination schedules')));
+  if (!areas.length) {
+    section.append(element('p', t('No service areas assigned.')));
+    return;
+  }
+  const form = element('form', '');
+  const area = element('select', '');
+  area.name = 'area';
+  for (const value of areas) area.append(element('option', value));
+  const fields = [['Service area', area]];
+  for (const [name, label, type] of [
+    ['vaccine', 'Vaccine name', 'text'], ['venue', 'Venue', 'text'], ['starts_at', 'Date and time (IST)', 'datetime-local'],
+  ]) {
+    const input = element('input', '');
+    input.name = name;
+    input.type = type;
+    input.required = true;
+    if (type === 'text') input.maxLength = name === 'vaccine' ? 80 : 160;
+    fields.push([label, input]);
+  }
+  let editing = null;
+  const submit = element('button', t('Save schedule'));
+  for (const [label, control] of fields) {
+    const wrapper = element('label', t(label));
+    wrapper.append(control);
+    form.append(wrapper);
+  }
+  form.append(submit);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const data = Object.fromEntries(new FormData(form));
+      if (editing !== null) data.id = editing;
+      await request('/vaccination-save', data);
+      await load();
+    } catch (error) {
+      byId('staff-notice').textContent = error.message;
+      submit.disabled = false;
+    }
+  };
+  section.append(form);
+  for (const row of records) {
+    const item = element('article', '');
+    item.append(element('h3', row.vaccine), element('p', [row.area, row.venue, row.starts_at.slice(0, 16)].join(' · ')));
+    item.append(element('p', row.cancelled ? t('Cancelled') :
+      [t('Confirmed'), row.completed || 0, t('Missed'), row.missed || 0, t('Unconfirmed'), row.unconfirmed || 0].join(' · ')));
+    if (!row.cancelled && new Date(row.starts_at) > new Date()) {
+      const edit = element('button', t('Edit schedule'));
+      edit.onclick = () => {
+        editing = row.id;
+        area.value = row.area.trim().toLowerCase().replace(/\s+/g, ' ');
+        form.elements.vaccine.value = row.vaccine;
+        form.elements.venue.value = row.venue;
+        form.elements.starts_at.value = row.starts_at.slice(0, 16);
+        form.elements.vaccine.focus();
+      };
+      const cancel = element('button', t('Cancel schedule'));
+      cancel.onclick = async () => {
+        cancel.disabled = true;
+        try {
+          await request('/vaccination-cancel', {id: row.id});
+          await load();
+        } catch (error) {
+          byId('staff-notice').textContent = error.message;
+          cancel.disabled = false;
+        }
+      };
+      item.append(edit, ' ', cancel);
+    }
+    section.append(item);
+  }
 }
 
 function renderPhotoAnalysis(panel, row) {
@@ -411,5 +522,5 @@ installLanguageSwitch(() => {
 });
 if (auth) load().catch(() => resetSession());
 setInterval(() => {
-  if (auth && !document.hidden && !document.activeElement.closest('.queue')) load().catch(offline);
+  if (auth && !document.hidden && !document.activeElement.closest('.queue, #vaccination-campaigns, #commission-register')) load().catch(offline);
 }, 15000);

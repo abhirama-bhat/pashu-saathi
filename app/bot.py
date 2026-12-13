@@ -22,7 +22,7 @@ from telegram.ext import (
     filters,
 )
 
-from app import db
+from app import db, vaccination
 from app.config import ROOT, settings
 from app.escalation import emergency_contacts_text, queue_human_review
 from app.intents import classify_voice_query
@@ -130,6 +130,7 @@ def _herd_actions() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(ui("ಪ್ರಾಣಿ ವರದಿ ಇತಿಹಾಸ", "Report history"), callback_data="history:open")],
             [InlineKeyboardButton(ui("ಹಿಂಡಿನ ಅಂದಾಜು ದಾಖಲಿಸಿ", "Record herd count"), callback_data="herd:count")],
             [InlineKeyboardButton(ui("ನೆನಪುಗಾರಿಕೆಗಳು", "Reminders"), callback_data="menu:reminder")],
+            [InlineKeyboardButton(ui("ಲಸಿಕೆ ದಾಖಲೆ", "Vaccinations"), callback_data="vax:history")],
             [InlineKeyboardButton(ui("ಸಹಕಾರ ಹಂಚಿಕೆ", "Cooperative sharing"), callback_data="cooperative:settings")],
             [_home_button()],
         ]
@@ -249,7 +250,7 @@ def _manage_prompts(handler):
         state = context.chat_data
         chat_id = update.effective_chat.id
         current = state.get(_ACTIVE_PROMPT)
-        if query and not (query.data or "").startswith(("fee-status:", "fee-home:")):
+        if query and not (query.data or "").startswith(("fee-status:", "fee-home:", "vax:")):
             message_id = getattr(query.message, "message_id", None)
             if current is None or message_id != current:
                 await query.answer(ui("ಇತ್ತೀಚಿನ ಮೆನು ಬಳಸಿ ಅಥವಾ /start ಕಳುಹಿಸಿ.",
@@ -1831,6 +1832,26 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.answer(ui("ಮೊದಲು /start ನಲ್ಲಿ ಡೇಟಾ-ಬಳಕೆಯ ಒಪ್ಪಿಗೆ ನೀಡಿ.", "Use /start to review and accept the demo data notice."), show_alert=True)
         return
     await query.answer()
+    if data == "vax:history":
+        lines = []
+        for animal in db.list_animals(_farmer_household()):
+            rows = vaccination.animal_history(update.effective_chat.id, animal["id"])
+            lines.extend(f"{animal['nickname']} · {row['vaccine']} · {datetime.fromisoformat(row['starts_at']):%d %b %Y} · "
+                         + {"scheduled": ui("ನಿಗದಿಯಾಗಿದೆ", "Scheduled"), "completed": ui("ರೈತ ದೃಢಪಡಿಸಿದ್ದಾರೆ", "Farmer confirmed"),
+                            "missed": ui("ತಪ್ಪಿದೆ", "Missed"), "unconfirmed": ui("ದೃಢವಾಗಿಲ್ಲ", "Unconfirmed")}[row["status"]]
+                         for row in rows)
+        await _show_step(update, "\n".join(lines[:15]) or ui("ಲಸಿಕೆ ದಾಖಲೆಗಳಿಲ್ಲ.", "No vaccination records yet."),
+                         reply_markup=_home_keyboard())
+        return
+    if data.startswith("vax:"):
+        parts = data.split(":")
+        changed = len(parts) == 3 and parts[1].isdigit() and len(parts[1]) <= 18 and parts[2] in {"yes", "no"}
+        if changed:
+            changed = vaccination.confirm(int(parts[1]), update.effective_chat.id, parts[2] == "yes")
+        await _show_step(update, ui("ಉತ್ತರ ಉಳಿಸಲಾಗಿದೆ.", "Response recorded.") if changed else
+                         ui("ಈ ಆಯ್ಕೆ ಈಗ ಲಭ್ಯವಿಲ್ಲ.", "This confirmation is no longer available."),
+                         reply_markup=_home_keyboard())
+        return
     if data == "profile:skip-locality":
         if _next_farmer_field(update.effective_chat.id) == "locality":
             db.set_farmer_profile_field(update.effective_chat.id, _farmer_household(), "locality", "")

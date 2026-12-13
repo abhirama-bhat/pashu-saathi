@@ -112,6 +112,22 @@ class DatabaseWorkflowTests(unittest.TestCase):
             rows = conn.execute("SELECT fee_rupees,rate_bps,payable_paise,collected_paise FROM consultation_commissions").fetchall()
         self.assertEqual([tuple(row) for row in rows], [(350, 500, 1750, 0)])
 
+    def test_admin_commission_collection_is_bounded_and_audited(self) -> None:
+        case_id = db.create_case(chat_id=101, animal_id=None, source="telegram_text", status="awaiting_human_ack")
+        actor = "simulated_team_member:9001"
+        self.assertTrue(db.acknowledge_case(case_id, actor))
+        self.assertTrue(db.quote_cash_fee(case_id, actor, 350))
+        self.assertFalse(db.record_commission_collection(case_id, "test-admin", 1751))
+        self.assertTrue(db.record_commission_collection(case_id, "test-admin", 1200))
+        self.assertFalse(db.record_commission_collection(case_id, "test-admin", 1200))
+        self.assertEqual(db.commission_register()[0]["collected_paise"], 1200)
+        with db.connection() as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM events WHERE case_id=? AND event_type='commission_collection_recorded'",
+                (case_id,),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
     def test_case_content_deletion_removes_local_transcript_and_photo_but_keeps_workflow_audit(self) -> None:
         household_id = db.telegram_household(203)
         animal_id = db.create_animal(household_id, "Synthetic deletion cow")
