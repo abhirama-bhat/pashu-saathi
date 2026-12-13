@@ -12,6 +12,7 @@ const kannada = {
   'Account holder agreed to participate': 'ಖಾತೆದಾರರು ಭಾಗವಹಿಸಲು ಒಪ್ಪಿದ್ದಾರೆ',
   'Save account': 'ಖಾತೆ ಉಳಿಸಿ',
   'Edit account': 'ಖಾತೆ ತಿದ್ದಿ',
+  'Cancel account edit': 'ಖಾತೆ ತಿದ್ದುಪಡಿ ರದ್ದುಗೊಳಿಸಿ',
   'Enabled': 'ಸಕ್ರಿಯ',
   'Disabled': 'ನಿಷ್ಕ್ರಿಯ',
   'Registered animals': 'ನೋಂದಾಯಿತ ಜಾನುವಾರುಗಳು',
@@ -166,7 +167,7 @@ export function installLanguageSwitch(update) {
     if (Object.hasOwn(kannada, source)) textNodes.push([node, source]);
   }
   const placeholders = [...document.querySelectorAll('[placeholder]')].map(input => [input, input.placeholder]);
-  const switches = ['entry-language', 'workspace-language'].map(id => document.getElementById(id));
+  const switches = ['entry-language', 'workspace-language', 'staff-language'].map(id => document.getElementById(id));
   function apply() {
     document.documentElement.lang = language;
     for (const [node, source] of textNodes) node.nodeValue = translate(source);

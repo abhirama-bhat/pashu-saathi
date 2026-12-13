@@ -192,7 +192,19 @@ function renderStakeholders(section, accounts, roster) {
   fields.role.onchange = syncRole;
   syncRole();
   const save = element('button', t('Save account'));
-  form.append(save);
+  const cancel = element('button', t('Cancel account edit'));
+  Object.assign(cancel, {type: 'button', className: 'quiet', hidden: true});
+  cancel.onclick = () => {
+    form.reset();
+    fields.chatId.readOnly = false;
+    fields.role.disabled = false;
+    fields.consent.required = true;
+    consentLabel.hidden = false;
+    cancel.hidden = true;
+    syncRole();
+    fields.chatId.focus();
+  };
+  form.append(save, cancel);
   form.onsubmit = async event => {
     event.preventDefault();
     const reviewer = fields.role.value === 'reviewer';
@@ -230,6 +242,7 @@ function renderStakeholders(section, accounts, roster) {
       for (const option of fields.reviewers.options) option.selected = account.reviewer_ids.includes(Number(option.value));
       fields.consent.required = false;
       consentLabel.hidden = true;
+      cancel.hidden = false;
       syncRole();
       fields.name.focus();
     };
@@ -670,6 +683,8 @@ function resetSession() {
   clearReport();
   byId('registry').hidden = true;
   byId('staff-dashboard').hidden = true;
+  for (const id of ['staff-title', 'staff-metrics', 'vaccination-campaigns', 'commission-register',
+    'reviewer-recommendations', 'stakeholder-management', 'staff-notice']) byId(id).replaceChildren();
   byId('entrance').hidden = false;
   login.elements.contact.focus();
 }
