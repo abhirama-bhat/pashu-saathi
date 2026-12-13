@@ -2,7 +2,7 @@
 
 Pashu Saathi is a Kannada-first hackathon prototype for livestock reporting and human review. A farmer submits a report in Telegram. A reviewer gets the alert in Telegram and uses the web dashboard to acknowledge the case, quote a simulated cash fee, and record the outcome. The farmer gets updates in the same chat.
 
-[Open the reviewer dashboard](https://pashu-saathi-reviewer.vercel.app/)
+[Open the production dashboard](https://pashu-saathi-reviewer.vercel.app/)
 
 ## How the demo works
 
@@ -59,7 +59,11 @@ Validate the candidate in a separate local environment with `python -m unittest 
 
 The candidate broadcasts ordinary cases to the regular reviewer roster by default. A reviewer needs a recorded delivery to accept. The first acceptance is exclusive, and an unanswered standard case remains open.
 
-The candidate also uses the same sign-in URL for the reviewer, administrator and cooperative views. Configure private `STAFF_ACCOUNTS` as a JSON object keyed by login contact. Each entry has a Telegram `chat_id` and a `role` of `admin` or `cooperative`. For a cooperative, `reviewer_chat_ids` restricts aggregate results to associated reviewers. The cooperative view includes only household-opted-in completions. Staff views are read-only.
+The candidate uses one OTP sign-in for the reviewer, administrator and cooperative views. Configure private `STAFF_ACCOUNTS` as a JSON object keyed by login contact. Each entry has a Telegram `chat_id` and a `role` of `admin` or `cooperative`. Set a cooperative's `reviewer_chat_ids` and `areas` to scope its aggregates and vaccination campaigns. Only opted-in household activity is counted. Cooperative staff can recommend a consenting reviewer. An administrator can decide the recommendation. An operator then provisions the account through the private roster and OTP mapping.
+
+The assigned reviewer can correct a cash quote before recording an outcome. The farmer receives a correction notice. Administrators can configure the commission rate for new quotes and record offline collections. Existing obligations retain their original rate through later corrections.
+
+For release rehearsal, use a separate Telegram bot token, checkout, SQLite file, and API port. Set `REVIEWER_DASHBOARD_URL` on that bot to the protected Vercel preview. Use consenting accounts to check Telegram OTP, standard and emergency reports, acknowledgement, and cash quotes before promoting the preview. Configure separate staff accounts to rehearse their role-specific actions. Use a public GitHub issue or README for the project link and a private evaluator channel for access details.
 
 Farmer onboarding stores the name, phone number and optional service locality after consent. Contact details are shared only with the assigned reviewer while consent is active. The service locality is a separate field from case location. Use `/locality` to change it, `/deleteprofile` to remove contact details, or **Herd Book → Cooperative sharing** to control inclusion in aggregate results.
 

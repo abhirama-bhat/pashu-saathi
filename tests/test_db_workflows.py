@@ -98,8 +98,20 @@ class DatabaseWorkflowTests(unittest.TestCase):
             actor = f"simulated_team_member:{reviewer}"
             self.assertTrue(db.acknowledge_case(case, actor))
             self.assertTrue(db.record_outcome(case, actor, "completed", only_acknowledger=True))
-        self.assertEqual(db.cooperative_dashboard_metrics((301,)), {"reviewers": 1, "closed_cases": 1})
-        self.assertEqual(db.cooperative_dashboard_metrics(()), {"reviewers": 0, "closed_cases": 0})
+        self.assertEqual(db.cooperative_dashboard_metrics((301,))["closed_cases"], 1)
+        self.assertEqual(db.cooperative_dashboard_metrics(())["closed_cases"], 0)
+        self.assertEqual(db.cooperative_dashboard_metrics((301,), ("test village",))["closed_cases"], 0)
+
+    def test_recommendations_are_scoped_and_only_decided_once(self) -> None:
+        self.assertTrue(db.recommend_reviewer(310, 411, "Synthetic reviewer"))
+        self.assertFalse(db.recommend_reviewer(310, 411, "Duplicate"))
+        self.assertEqual(db.reviewer_recommendations(320), [])
+        row = db.reviewer_recommendations(310)[0]
+        self.assertNotIn("nominee_chat_id", row)
+        self.assertEqual(db.reviewer_recommendations()[0]["nominee_chat_id"], 411)
+        self.assertTrue(db.decide_reviewer_recommendation(row["id"], 511, "approved"))
+        self.assertFalse(db.decide_reviewer_recommendation(row["id"], 512, "declined"))
+        self.assertEqual(db.reviewer_recommendations(310)[0]["state"], "approved")
 
     def test_fee_quote_records_one_uncollected_commission_at_the_applicable_rate(self) -> None:
         case_id = db.create_case(chat_id=101, animal_id=None, source="telegram_text", status="awaiting_human_ack")

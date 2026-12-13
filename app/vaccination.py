@@ -1,6 +1,7 @@
 """Area-scoped, operator-entered vaccination schedules and Telegram confirmations."""
 
 from datetime import date, datetime, timedelta
+import json
 from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
@@ -47,6 +48,14 @@ def save_campaign(owner: str, areas: tuple[str, ...], fields: dict) -> bool:
             revision = current["revision"] + 1
             conn.execute("UPDATE vaccination_campaigns SET vaccine=?,venue=?,starts_at=?,revision=? WHERE id=?",
                          (vaccine, venue, starts.isoformat(), revision, campaign_id))
+            conn.execute(
+                "INSERT INTO events(event_type,actor,payload_json,created_at) VALUES(?,?,?,?)",
+                ("vaccination_rescheduled", f"cooperative:{owner}", json.dumps({
+                    "campaign_id": campaign_id, "previous_revision": current["revision"],
+                    "previous_starts_at": current["starts_at"], "previous_venue": current["venue"],
+                    "previous_vaccine": current["vaccine"], "revision": revision,
+                }), db.now_iso()),
+            )
         eligible = conn.execute(
             """SELECT p.chat_id,p.locality,a.id AS animal_id FROM farmer_profiles p
                JOIN households h ON h.id=p.household_id JOIN animals a ON a.household_id=h.id
@@ -68,6 +77,10 @@ def cancel_campaign(owner: str, areas: tuple[str, ...], campaign_id: int) -> boo
         if not row or area_key(row["area"]) not in areas or datetime.fromisoformat(row["starts_at"]) <= datetime.now(_ZONE):
             return False
         conn.execute("UPDATE vaccination_campaigns SET cancelled=1 WHERE id=?", (campaign_id,))
+        conn.execute(
+            "INSERT INTO events(event_type,actor,payload_json,created_at) VALUES(?,?,?,?)",
+            ("vaccination_cancelled", f"cooperative:{owner}", json.dumps({"campaign_id": campaign_id}), db.now_iso()),
+        )
     return True
 
 
@@ -99,13 +112,14 @@ def confirm(record_id: int, chat_id: int, completed: bool, today: date | None = 
     with db.connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            """SELECT c.starts_at FROM vaccination_records r JOIN vaccination_campaigns c
+            """SELECT c.starts_at,c.area,p.locality FROM vaccination_records r JOIN vaccination_campaigns c
                ON c.id=r.campaign_id AND c.revision=r.revision
                JOIN farmer_profiles p ON p.chat_id=r.chat_id JOIN households h ON h.id=p.household_id
                WHERE r.id=? AND r.chat_id=? AND r.status='scheduled' AND c.cancelled=0
                AND h.cooperative_consent=1 AND h.data_processing_consent=1""", (record_id, chat_id),
         ).fetchone()
-        if not row or (today - datetime.fromisoformat(row["starts_at"]).date()).days not in {1, 2}:
+        if (not row or area_key(row["locality"] or "") != area_key(row["area"])
+                or (today - datetime.fromisoformat(row["starts_at"]).date()).days not in {1, 2}):
             return False
         conn.execute("UPDATE vaccination_records SET status=? WHERE id=?", ("completed" if completed else "missed", record_id))
     return True
@@ -131,7 +145,7 @@ async def send_due(application, today: date | None = None) -> None:
                 conn.execute("UPDATE vaccination_records SET status='unconfirmed' WHERE id=? AND status='scheduled'", (row["id"],))
             continue
         kind = "cancelled" if row["cancelled"] else {-1: "reminder", 1: "confirm", 2: "final"}.get(day)
-        if kind is None and day < 0:
+        if kind is None and (day < 0 or (day == 0 and row["revision"] > 1)):
             kind = "schedule"
         if not kind:
             continue
@@ -155,9 +169,12 @@ async def send_due(application, today: date | None = None) -> None:
                     InlineKeyboardButton(ui("ಇಲ್ಲ", "No"), callback_data=f"vax:{row['id']}:no"),
                 ]])
             else:
-                title = ui("ಲಸಿಕೆ ಕಾರ್ಯಕ್ರಮ ರದ್ದಾಗಿದೆ", "Vaccination schedule cancelled") if kind == "cancelled" else ui(
-                    "ಲಸಿಕೆ ವೇಳಾಪಟ್ಟಿ", "Vaccination schedule",
-                )
+                if kind == "cancelled":
+                    title = ui("ಲಸಿಕೆ ಕಾರ್ಯಕ್ರಮ ರದ್ದಾಗಿದೆ", "Vaccination schedule cancelled")
+                elif row["revision"] > 1:
+                    title = ui("ಲಸಿಕೆ ವೇಳಾಪಟ್ಟಿ ಬದಲಾಗಿದೆ", "Vaccination schedule updated")
+                else:
+                    title = ui("ಲಸಿಕೆ ವೇಳಾಪಟ್ಟಿ", "Vaccination schedule")
                 text = title + "\n" + details
         try:
             await application.bot.send_message(chat_id=row["chat_id"], text=text, **options)

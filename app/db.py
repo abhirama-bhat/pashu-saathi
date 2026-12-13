@@ -174,6 +174,17 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY CHECK(id=1),
                 rate_bps INTEGER NOT NULL CHECK(rate_bps BETWEEN 0 AND 10000)
             );
+            CREATE TABLE IF NOT EXISTS reviewer_recommendations (
+                id INTEGER PRIMARY KEY,
+                cooperative_id INTEGER NOT NULL,
+                nominee_chat_id INTEGER NOT NULL,
+                display_name TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','approved','declined')),
+                created_at TEXT NOT NULL,
+                decided_at TEXT,
+                decided_by TEXT,
+                UNIQUE(cooperative_id, nominee_chat_id)
+            );
             CREATE TABLE IF NOT EXISTS vaccination_campaigns (
                 id INTEGER PRIMARY KEY, owner TEXT NOT NULL, area TEXT NOT NULL,
                 vaccine TEXT NOT NULL, venue TEXT NOT NULL, starts_at TEXT NOT NULL,
@@ -777,10 +788,17 @@ def admin_dashboard_metrics() -> dict[str, int]:
     with connection() as conn:
         row = conn.execute(
             """SELECT (SELECT COUNT(*) FROM telegram_households) AS farmers,
+                      (SELECT COUNT(*) FROM animals) AS animals,
+                      (SELECT COUNT(*) FROM cases WHERE contact_priority='priority'
+                        AND status IN ('routing_pending','sending_contact','awaiting_human_ack','delivery_unconfirmed')
+                        AND (NOT EXISTS (SELECT 1 FROM emergency_windows WHERE case_id=cases.id)
+                             OR EXISTS (SELECT 1 FROM emergency_windows WHERE case_id=cases.id AND expires_at>?)))
+                        AS pending_emergencies,
                       (SELECT COUNT(*) FROM cases WHERE status!='closed') AS open_cases,
                       (SELECT COUNT(*) FROM cases WHERE status='closed') AS closed_cases,
                       (SELECT COALESCE(SUM(payable_paise),0) FROM consultation_commissions) AS payable_paise,
-                      (SELECT COALESCE(SUM(collected_paise),0) FROM consultation_commissions) AS collected_paise"""
+                      (SELECT COALESCE(SUM(collected_paise),0) FROM consultation_commissions) AS collected_paise""",
+            (now_iso(),),
         ).fetchone()
     return dict(row)
 
@@ -840,20 +858,78 @@ def record_commission_collection(case_id: str, admin: str, collected_paise: int)
     return True
 
 
-def cooperative_dashboard_metrics(reviewer_chat_ids: tuple[int, ...]) -> dict[str, int]:
+def cooperative_dashboard_metrics(
+    reviewer_chat_ids: tuple[int, ...], areas: tuple[str, ...] | None = None,
+) -> dict[str, int]:
     actors = tuple(f"simulated_team_member:{chat_id}" for chat_id in reviewer_chat_ids)
-    if not actors:
-        return {"reviewers": 0, "closed_cases": 0}
-    placeholders = ",".join("?" for _ in actors)
     with connection() as conn:
-        count = conn.execute(
-            f"""SELECT COUNT(*) FROM cases c JOIN animals a ON a.id=c.animal_id
-                JOIN households h ON h.id=a.household_id
-                WHERE c.status='closed' AND c.outcome='completed' AND h.cooperative_consent=1
-                AND h.data_processing_consent=1
-                AND c.acknowledged_by IN ({placeholders})""", actors,
-        ).fetchone()[0]
-    return {"reviewers": len(actors), "closed_cases": count}
+        conn.create_function("area_key", 1, lambda value: " ".join((value or "").split()).casefold())
+        row = conn.execute(
+            """WITH scope AS (SELECT value FROM json_each(:actors)),
+                 visible AS (
+                   SELECT c.* FROM cases c
+                   LEFT JOIN animals a ON a.id=c.animal_id
+                   LEFT JOIN farmer_profiles p ON p.chat_id=c.chat_id
+                   JOIN households h ON h.id=COALESCE(a.household_id,p.household_id)
+                   WHERE h.cooperative_consent=1 AND h.data_processing_consent=1
+                   AND (:areas IS NULL OR area_key(p.locality) IN (SELECT value FROM json_each(:areas)))
+                   AND (c.acknowledged_by IN (SELECT value FROM scope)
+                        OR (c.acknowledged_by IS NULL
+                            AND c.status IN ('awaiting_human_ack','delivery_unconfirmed','sending_contact')
+                            AND NOT EXISTS (SELECT 1 FROM emergency_windows w WHERE w.case_id=c.id AND w.expires_at<=:now)
+                            AND EXISTS (SELECT 1 FROM events e WHERE e.case_id=c.id
+                               AND e.event_type='escalation_summary_sent'
+                               AND json_extract(e.payload_json,'$.reviewer_actor') IN (SELECT value FROM scope))))
+                 )
+                 SELECT COUNT(*) FILTER (WHERE status='closed' AND outcome='completed') AS closed_cases,
+                        COUNT(*) FILTER (WHERE status='acknowledged') AS active_cases,
+                        COUNT(*) FILTER (WHERE acknowledged_by IS NULL) AS pending_cases,
+                        COUNT(*) FILTER (WHERE contact_priority='priority') AS emergency_cases
+                 FROM visible""",
+            {"actors": json.dumps(actors), "areas": None if areas is None else json.dumps(areas), "now": now_iso()},
+        ).fetchone()
+    return {"reviewers": len(actors), **dict(row)}
+
+
+def recommend_reviewer(cooperative_id: int, nominee: int, name: str) -> bool:
+    if type(nominee) is not int or not 1 <= nominee < 2**52 or nominee == cooperative_id:
+        return False
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+        return False
+    with connection() as conn:
+        row = conn.execute(
+            """INSERT OR IGNORE INTO reviewer_recommendations(cooperative_id,nominee_chat_id,display_name,created_at)
+               VALUES(?,?,?,?)""",
+            (cooperative_id, nominee, name.strip(), now_iso()),
+        )
+    return row.rowcount == 1
+
+
+def reviewer_recommendations(cooperative_id: int | None = None) -> list[dict[str, Any]]:
+    with connection() as conn:
+        if cooperative_id is None:
+            rows = conn.execute(
+                """SELECT id,display_name,state,nominee_chat_id FROM reviewer_recommendations
+                   ORDER BY (state='pending') DESC,id DESC LIMIT 100"""
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT id,display_name,state FROM reviewer_recommendations
+                   WHERE cooperative_id=? ORDER BY id DESC LIMIT 100""", (cooperative_id,),
+            ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def decide_reviewer_recommendation(recommendation_id: int, admin_id: int, decision: str) -> bool:
+    if type(recommendation_id) is not int or decision not in ("approved", "declined"):
+        return False
+    with connection() as conn:
+        row = conn.execute(
+            """UPDATE reviewer_recommendations SET state=?,decided_by=?,decided_at=?
+               WHERE id=? AND state='pending'""",
+            (decision, f"admin:{admin_id}", now_iso(), recommendation_id),
+        )
+    return row.rowcount == 1
 
 
 def reviewer_cases(actor: str) -> list[dict[str, Any]]:

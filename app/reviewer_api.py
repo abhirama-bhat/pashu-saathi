@@ -7,6 +7,7 @@ import logging
 import os
 import secrets
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 
@@ -133,11 +134,13 @@ class ReviewerHandler(BaseHTTPRequestHandler):
         if role == "admin":
             return self.reply(200, {"role": role, "metrics": db.admin_dashboard_metrics(),
                                     "commission_rate_bps": db.commission_rate(),
-                                    "commissions": db.commission_register()})
+                                    "commissions": db.commission_register(),
+                                    "recommendations": db.reviewer_recommendations()})
         if role == "cooperative":
             areas = staff_areas(contact)
-            return self.reply(200, {"role": role, "metrics": db.cooperative_dashboard_metrics(scope),
-                                    "areas": areas, "campaigns": vaccination.campaigns(contact, areas)})
+            return self.reply(200, {"role": role, "metrics": db.cooperative_dashboard_metrics(scope, areas),
+                                    "areas": areas, "campaigns": vaccination.campaigns(contact, areas),
+                                    "recommendations": db.reviewer_recommendations(chat_id)})
         actor = f"simulated_team_member:{chat_id}"
         fields = ("id", "animal_name", "animal_id", "status", "contact_priority", "next_attempt_at",
                   "updated_at", "outcome", "cash_fee")
@@ -148,8 +151,12 @@ class ReviewerHandler(BaseHTTPRequestHandler):
              "farmer_contact": db.assigned_farmer_contact(case["id"], actor) if case["acknowledged_by"] == actor else None,
              "photo_count": len(db.case_attachments(case["id"])),
              "photo_analysis": [
-                 {"status": "unavailable" if result["status"] == "pending" else result["status"],
+                 {"status": ("unavailable" if result["status"] == "pending" and (
+                    not os.environ.get("TELEGRAM_ROLEPLAY_PHOTOS_AFTER")
+                    or time.time() - datetime.fromisoformat(case["created_at"]).timestamp() >= 240
+                 ) else result["status"]),
                   "findings": result.get("findings", []),
+                  "possible_conditions": result.get("possible_conditions", []),
                   "limitations": result.get("limitations", "")}
                  for result in db.demo_photo_assessments(case["id"], "2000")
              ],
@@ -204,6 +211,14 @@ class ReviewerHandler(BaseHTTPRequestHandler):
         if self.path == "/api/reviewer/commission-rate" and role == "admin":
             changed = db.set_commission_rate(f"admin:{chat_id}", body.get("rate_bps"))
             return self.reply(200 if changed else 400, {"ok": changed})
+        if self.path == "/api/reviewer/recommend-reviewer" and role == "cooperative":
+            changed = body.get("consent_confirmed") is True and db.recommend_reviewer(
+                chat_id, body.get("nominee"), body.get("name"),
+            )
+            return self.reply(200 if changed else 409, {"ok": changed})
+        if self.path == "/api/reviewer/decide-recommendation" and role == "admin":
+            changed = db.decide_reviewer_recommendation(body.get("id"), chat_id, body.get("decision"))
+            return self.reply(200 if changed else 409, {"ok": changed})
         if role != "reviewer":
             return self.reply(403, {"error": "Reviewer access required."})
         actor = f"simulated_team_member:{chat_id}"

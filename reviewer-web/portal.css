@@ -47,3 +47,24 @@ dialog{color:var(--ink);background:var(--white);border:1px solid var(--forest);p
   color: #8a291b;
   font-weight: 700;
 }
+#staff-dashboard .summary {
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: .75rem;
+}
+#staff-dashboard .summary p {
+  padding: .7rem;
+  background: var(--white);
+  border-inline-start: 3px solid var(--moss);
+}
+#staff-dashboard section {
+  margin-block: 1.5rem;
+}
+#staff-dashboard form, #staff-dashboard article {
+  border-top: 1px solid var(--line);
+  padding-block: .85rem;
+}
+#staff-dashboard input[type="checkbox"] {
+  width: auto;
+  display: inline-block;
+  margin-inline-start: .5rem;
+}

@@ -73,9 +73,12 @@ function renderStaffDashboard() {
   const {role, metrics} = staffDashboard;
   const currency = paise => new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(paise / 100);
   const rows = role === 'admin'
-    ? [['Farmer registrations', metrics.farmers], ['Open cases', metrics.open_cases], ['Outcomes recorded', metrics.closed_cases],
+    ? [['Farmer registrations', metrics.farmers], ['Registered animals', metrics.animals ?? 0],
+       ['Open cases', metrics.open_cases], ['Outcomes recorded', metrics.closed_cases], ['Pending emergency requests', metrics.pending_emergencies ?? 0],
        ['Commission payable', currency(metrics.payable_paise)], ['Commission collected', currency(metrics.collected_paise)]]
-    : [['Associated reviewers', metrics.reviewers], ['Consented consultations completed', metrics.closed_cases]];
+    : [['Associated reviewers', metrics.reviewers], ['Pending consultations', metrics.pending_cases ?? 0],
+       ['Active consultations', metrics.active_cases ?? 0], ['Consented consultations completed', metrics.closed_cases],
+       ['Emergency contact requests', metrics.emergency_cases ?? 0]];
   byId('staff-title').textContent = t(role === 'admin' ? 'Administrator dashboard' : 'Cooperative dashboard');
   byId('staff-metrics').replaceChildren(...rows.map(([label, value]) => {
     const metric = element('p', '');
@@ -85,6 +88,7 @@ function renderStaffDashboard() {
   const campaigns = byId('vaccination-campaigns');
   campaigns.hidden = role !== 'cooperative';
   if (role === 'cooperative') renderCampaigns(staffDashboard.areas || [], staffDashboard.campaigns || []);
+  renderRecommendations(role, staffDashboard.recommendations || []);
   const commissions = byId('commission-register');
   commissions.hidden = role !== 'admin';
   commissions.replaceChildren();
@@ -136,6 +140,60 @@ function renderStaffDashboard() {
       };
       commissions.append(form);
     }
+  }
+}
+
+function renderRecommendations(role, recommendations) {
+  const section = byId('reviewer-recommendations');
+  section.replaceChildren(element('h2', t('Reviewer recommendations')));
+  async function send(path, data, button) {
+    button.disabled = true;
+    try {
+      await request(path, data);
+      await load();
+    } catch (error) {
+      byId('staff-notice').textContent = error.message;
+      button.disabled = false;
+    }
+  }
+  if (role === 'cooperative') {
+    const form = element('form', '');
+    const name = element('input', '');
+    Object.assign(name, {required: true, maxLength: 80});
+    const nominee = element('input', '');
+    Object.assign(nominee, {inputMode: 'numeric', pattern: '[0-9]{1,16}', required: true});
+    const consent = element('input', '');
+    Object.assign(consent, {type: 'checkbox', required: true});
+    for (const [text, control] of [
+      ['Reviewer name', name], ['Reviewer Telegram chat ID', nominee], ['Reviewer agreed to be recommended', consent],
+    ]) {
+      const label = element('label', t(text));
+      label.append(control);
+      form.append(label);
+    }
+    const button = element('button', t('Send recommendation'));
+    form.append(button);
+    form.onsubmit = event => {
+      event.preventDefault();
+      send('/recommend-reviewer', {name: name.value, nominee: Number(nominee.value), consent_confirmed: consent.checked}, button);
+    };
+    section.append(form);
+  }
+  const labels = {pending: 'Pending decision', approved: 'Approved for onboarding', declined: 'Declined'};
+  for (const row of recommendations) {
+    const item = element('article', '');
+    item.append(element('h3', row.display_name), element('p', t(labels[row.state])));
+    if (role === 'admin') {
+      item.append(element('p', String(row.nominee_chat_id)));
+      if (row.state === 'pending') {
+        for (const [decision, label] of [['approved', 'Approve recommendation'], ['declined', 'Decline recommendation']]) {
+          const button = element('button', t(label));
+          button.onclick = () => send('/decide-recommendation', {id: row.id, decision}, button);
+          item.append(button);
+        }
+      }
+    }
+    section.append(item);
   }
 }
 
@@ -232,6 +290,14 @@ function renderPhotoAnalysis(panel, row) {
     const notes = element('ul', '');
     for (const finding of result.findings) notes.append(element('li', finding));
     panel.append(notes.childElementCount ? notes : element('p', t('No clear findings reported by the model.')));
+    const confidence = {low: 'Low model confidence', medium: 'Medium model confidence', high: 'High model confidence'};
+    const conditions = element('ul', '');
+    for (const condition of result.possible_conditions || []) {
+      if (typeof condition.name === 'string' && Object.hasOwn(confidence, condition.confidence)) {
+        conditions.append(element('li', condition.name + ' · ' + t(confidence[condition.confidence])));
+      }
+    }
+    if (conditions.childElementCount) panel.append(element('h3', t('Possible conditions for review')), conditions);
     const note = element('p', [t('Unverified model observations.'), result.limitations].filter(Boolean).join(' '));
     note.className = 'evidence-note';
     panel.append(note);
@@ -245,7 +311,8 @@ async function act(action, body, button, status) {
     await load();
     const row = cases.find(item => item.id === body.id);
     if (row) selectView(row.status === 'closed' ? 'history' : 'open', row);
-    byId('workspace-notice').textContent = action === '/fee' ? t('Cash fee queued for Telegram.') : t('Case updated.');
+    byId('workspace-notice').textContent = ['/fee', '/fee-correction'].includes(action)
+      ? t('Cash fee queued for Telegram.') : t('Case updated.');
   } catch (error) {
     status.textContent = error.message;
     button.disabled = false;
@@ -555,5 +622,5 @@ installLanguageSwitch(() => {
 });
 if (auth) load().catch(() => resetSession());
 setInterval(() => {
-  if (auth && !document.hidden && !document.activeElement.closest('.queue, #vaccination-campaigns, #commission-register')) load().catch(offline);
+  if (auth && !document.hidden && !document.activeElement.closest('.queue, #vaccination-campaigns, #commission-register, #reviewer-recommendations')) load().catch(offline);
 }, 15000);

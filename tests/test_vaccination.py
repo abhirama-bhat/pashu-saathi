@@ -53,6 +53,12 @@ class VaccinationTests(unittest.IsolatedAsyncioTestCase):
             record_id = conn.execute("SELECT id FROM vaccination_records WHERE chat_id=101").fetchone()[0]
         self.assertTrue(vaccination.save_campaign("coop", ("north",), {**self.fields, "id": campaign["id"]}))
         self.assertFalse(vaccination.confirm(record_id, 101, True, self.starts.date() + timedelta(days=1)))
+        db.set_chat_language(101, "en")
+        db.set_chat_language(104, "en")
+        await vaccination.send_due(self.application, self.starts.date())
+        self.assertEqual(self.send.await_count, 2)
+        self.assertIn("Vaccination schedule updated", self.send.await_args.kwargs["text"])
+        self.send.reset_mock()
         self.assertTrue(vaccination.cancel_campaign("coop", ("north",), campaign["id"]))
         await vaccination.send_due(self.application, self.starts.date() - timedelta(days=1))
         await vaccination.send_due(self.application, self.starts.date() + timedelta(days=1))
