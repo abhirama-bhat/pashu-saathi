@@ -11,6 +11,58 @@ let cases = [];
 let history = false;
 let generation = 0;
 let openCaseId = null;
+let alertAudio;
+let alertsEnabled = false;
+const seenEmergencies = new Set();
+
+function pendingEmergencies() {
+  return cases.filter(row => row.contact_priority === 'priority' && !['closed', 'acknowledged'].includes(row.status));
+}
+
+byId('emergency-alerts').onclick = () => {
+  alertsEnabled = !alertsEnabled;
+  byId('emergency-alerts').setAttribute('aria-pressed', String(alertsEnabled));
+  if (!alertsEnabled) return;
+  for (const row of pendingEmergencies()) seenEmergencies.add(row.id);
+  if ('AudioContext' in window) {
+    try {
+      alertAudio ??= new AudioContext();
+      alertAudio.resume().catch(() => {});
+    } catch {}
+  }
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
+};
+
+function updateEmergencyAlerts() {
+  const pending = pendingEmergencies();
+  const button = byId('emergency-queue');
+  button.hidden = pending.length === 0;
+  button.textContent = t('Open emergency requests') + ' · ' + pending.length;
+  button.onclick = () => selectView('open', pending[0]);
+  if (!alertsEnabled || !pending.some(row => !seenEmergencies.has(row.id))) return;
+  for (const row of pending) seenEmergencies.add(row.id);
+  if (alertAudio?.state === 'running') {
+    const now = alertAudio.currentTime;
+    const tone = alertAudio.createOscillator();
+    const gain = alertAudio.createGain();
+    tone.frequency.setValueAtTime(660, now);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    tone.connect(gain).connect(alertAudio.destination);
+    tone.start(now);
+    tone.stop(now + 0.35);
+  }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const notice = new Notification(t('New emergency contact request'), {
+        body: t('Open the reviewer dashboard to see the request.'), tag: 'pashu-emergency',
+      });
+      notice.onclick = () => { window.focus(); button.click(); };
+    } catch {}
+  }
+}
 function element(tag, text) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -569,6 +621,7 @@ function selectView(next, row) {
 }
 
 function render() {
+  updateEmergencyAlerts();
   const search = byId('search').value.trim().toLowerCase();
   const filter = history ? 'all' : byId('queue-filter').value;
   const matching = cases.filter(row => (row.status === 'closed') === history &&
@@ -670,6 +723,10 @@ byId('staff-refresh').onclick = () => load().catch(offline);
 function resetSession() {
   generation++;
   auth = '';
+  alertsEnabled = false;
+  seenEmergencies.clear();
+  byId('emergency-alerts').setAttribute('aria-pressed', 'false');
+  byId('emergency-queue').hidden = true;
   staffDashboard = null;
   sessionStorage.removeItem(sessionKey);
   codeRequested = false;
@@ -740,5 +797,6 @@ installLanguageSwitch(() => {
 });
 if (auth) load().catch(() => resetSession());
 setInterval(() => {
-  if (auth && !document.hidden && !document.activeElement.closest('.queue, #staff-dashboard form')) load().catch(offline);
+  if (auth && (alertsEnabled || !document.hidden)
+      && !document.activeElement.closest('.queue, #staff-dashboard form')) load().catch(offline);
 }, 15000);

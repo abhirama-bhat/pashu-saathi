@@ -1,4 +1,8 @@
 const kannada = {
+  'Emergency alerts': 'ತುರ್ತು ಸಂಪರ್ಕ ಸೂಚನೆಗಳು',
+  'New emergency contact request': 'ಹೊಸ ತುರ್ತು ಸಂಪರ್ಕ ವಿನಂತಿ',
+  'Open emergency requests': 'ಬಾಕಿ ಇರುವ ತುರ್ತು ಸಂಪರ್ಕ ವಿನಂತಿಗಳು',
+  'Open the reviewer dashboard to see the request.': 'ವಿನಂತಿಯನ್ನು ನೋಡಲು ಪರಿಶೀಲಕರ ಪುಟವನ್ನು ತೆರೆಯಿರಿ.',
   'Stakeholder accounts': 'ಭಾಗವಹಿಸುವವರ ಖಾತೆಗಳು',
   'Telegram chat ID': 'ಟೆಲಿಗ್ರಾಂ ಚಾಟ್ ಐಡಿ',
   'Account name': 'ಖಾತೆಯ ಹೆಸರು',

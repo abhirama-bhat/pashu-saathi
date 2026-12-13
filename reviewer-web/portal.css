@@ -47,6 +47,16 @@ dialog{color:var(--ink);background:var(--white);border:1px solid var(--forest);p
   color: #8a291b;
   font-weight: 700;
 }
+.priority-banner {
+  width: 100%;
+  margin-block: .75rem;
+  background: #8a291b;
+  border-color: #8a291b;
+}
+#emergency-alerts[aria-pressed="true"] {
+  background: var(--forest);
+  color: var(--white);
+}
 #staff-dashboard {
   margin-inline: auto;
   padding-inline: clamp(1rem, 4vw, 3rem);
