@@ -132,6 +132,7 @@ class ReviewerHandler(BaseHTTPRequestHandler):
         contact, (chat_id, role, scope) = session
         if role == "admin":
             return self.reply(200, {"role": role, "metrics": db.admin_dashboard_metrics(),
+                                    "commission_rate_bps": db.commission_rate(),
                                     "commissions": db.commission_register()})
         if role == "cooperative":
             areas = staff_areas(contact)
@@ -200,6 +201,9 @@ class ReviewerHandler(BaseHTTPRequestHandler):
                 case_id, f"admin:{chat_id}", body.get("collected_paise"),
             )
             return self.reply(200 if changed else 409, {"ok": changed})
+        if self.path == "/api/reviewer/commission-rate" and role == "admin":
+            changed = db.set_commission_rate(f"admin:{chat_id}", body.get("rate_bps"))
+            return self.reply(200 if changed else 400, {"ok": changed})
         if role != "reviewer":
             return self.reply(403, {"error": "Reviewer access required."})
         actor = f"simulated_team_member:{chat_id}"
@@ -213,6 +217,8 @@ class ReviewerHandler(BaseHTTPRequestHandler):
             changed = db.acknowledge_case(case_id, actor, assigned_only=True, notify_in_telegram=True)
         elif self.path == "/api/reviewer/fee" and type(body.get("rupees")) is int:
             changed = db.quote_cash_fee(case_id, actor, body["rupees"])
+        elif self.path == "/api/reviewer/fee-correction":
+            changed = db.correct_cash_fee(case_id, actor, body.get("previous"), body.get("rupees"), body.get("reason"))
         elif self.path == "/api/reviewer/outcome" and body.get("outcome") in ("completed", "follow_up"):
             changed = db.record_outcome(case_id, actor, body["outcome"], only_acknowledger=True)
         else:

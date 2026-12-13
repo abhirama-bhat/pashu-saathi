@@ -170,6 +170,10 @@ def init_db() -> None:
                 collected_paise INTEGER NOT NULL DEFAULT 0 CHECK(collected_paise >= 0),
                 recorded_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS commission_policy (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                rate_bps INTEGER NOT NULL CHECK(rate_bps BETWEEN 0 AND 10000)
+            );
             CREATE TABLE IF NOT EXISTS vaccination_campaigns (
                 id INTEGER PRIMARY KEY, owner TEXT NOT NULL, area TEXT NOT NULL,
                 vaccine TEXT NOT NULL, venue TEXT NOT NULL, starts_at TEXT NOT NULL,
@@ -790,6 +794,33 @@ def commission_register() -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def commission_rate(conn: sqlite3.Connection | None = None) -> int:
+    if conn is None:
+        with connection() as database:
+            return commission_rate(database)
+    row = conn.execute("SELECT rate_bps FROM commission_policy WHERE id=1").fetchone()
+    return row["rate_bps"] if row else getattr(settings, "consultation_commission_bps", 500)
+
+
+def set_commission_rate(admin: str, rate_bps: int) -> bool:
+    if type(rate_bps) is not int or not 0 <= rate_bps <= 10000:
+        return False
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        old = commission_rate(conn)
+        if old == rate_bps:
+            return True
+        conn.execute(
+            "INSERT INTO commission_policy VALUES(1,?) ON CONFLICT(id) DO UPDATE SET rate_bps=excluded.rate_bps",
+            (rate_bps,),
+        )
+        conn.execute(
+            "INSERT INTO events(event_type,actor,payload_json,created_at) VALUES(?,?,?,?)",
+            ("commission_rate_changed", admin, json.dumps({"previous_bps": old, "rate_bps": rate_bps}), now_iso()),
+        )
+    return True
+
+
 def record_commission_collection(case_id: str, admin: str, collected_paise: int) -> bool:
     if type(collected_paise) is not int or collected_paise < 0:
         return False
@@ -830,7 +861,8 @@ def reviewer_cases(actor: str) -> list[dict[str, Any]]:
         rows = conn.execute(
             f"""SELECT cases.*, animals.nickname AS animal_name,
                 (SELECT json_extract(payload_json,'$.rupees') FROM events
-                 WHERE case_id=cases.id AND event_type='cash_fee_quoted') AS cash_fee
+                 WHERE case_id=cases.id AND event_type IN ('cash_fee_quoted','cash_fee_corrected')
+                 ORDER BY id DESC LIMIT 1) AS cash_fee
                 FROM cases
                 LEFT JOIN animals ON animals.id=cases.animal_id
                 WHERE acknowledged_by=:actor OR
@@ -888,13 +920,14 @@ def demo_photo_assessments(case_id: str, after: str) -> list[dict[str, Any]]:
 
 
 def quote_cash_fee(case_id: str, actor: str, rupees: int) -> bool:
-    if not 1 <= rupees <= 1000000:
-        return False
-    rate_bps = getattr(settings, "consultation_commission_bps", 500)
-    if not 0 <= rate_bps <= 10000:
+    if type(rupees) is not int or not 1 <= rupees <= 1000000:
         return False
     timestamp = now_iso()
     with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rate_bps = commission_rate(conn)
+        if not 0 <= rate_bps <= 10000:
+            return False
         result = conn.execute(
             """INSERT INTO events(case_id,event_type,actor,payload_json,created_at)
                SELECT id,'cash_fee_quoted',?,?,? FROM cases
@@ -914,14 +947,56 @@ def quote_cash_fee(case_id: str, actor: str, rupees: int) -> bool:
     return True
 
 
+def correct_cash_fee(case_id: str, actor: str, previous: int, rupees: int, reason: str) -> bool:
+    if type(previous) is not int or type(rupees) is not int or not 1 <= rupees <= 1000000 or previous == rupees:
+        return False
+    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 200:
+        return False
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT json_extract(e.payload_json,'$.rupees') AS rupees, m.rate_bps, m.collected_paise
+               FROM events e JOIN cases c ON c.id=e.case_id
+               LEFT JOIN consultation_commissions m ON m.case_id=c.id
+               WHERE c.id=? AND c.acknowledged_by=? AND c.status='acknowledged' AND c.chat_id IS NOT NULL
+               AND e.event_type IN ('cash_fee_quoted','cash_fee_corrected') ORDER BY e.id DESC LIMIT 1""",
+            (case_id, actor),
+        ).fetchone()
+        if row is None or row["rupees"] != previous:
+            return False
+        rate = row["rate_bps"] if row["rate_bps"] is not None else commission_rate(conn)
+        if not 0 <= rate <= 10000:
+            return False
+        payable = (rupees * rate + 50) // 100
+        timestamp = now_iso()
+        conn.execute(
+            """INSERT INTO consultation_commissions(case_id,fee_rupees,rate_bps,payable_paise,recorded_at)
+               VALUES(?,?,?,?,?) ON CONFLICT(case_id) DO UPDATE SET
+               fee_rupees=excluded.fee_rupees,payable_paise=excluded.payable_paise""",
+            (case_id, rupees, rate, payable, timestamp),
+        )
+        conn.execute(
+            "INSERT INTO events(case_id,event_type,actor,payload_json,created_at) VALUES(?,?,?,?,?)",
+            (case_id, "cash_fee_corrected", actor, json.dumps({
+                "previous_rupees": previous, "rupees": rupees, "reason": reason.strip(),
+            }), timestamp),
+        )
+    return True
+
+
 def pending_cash_fees() -> list[dict[str, Any]]:
     with connection() as conn:
         rows = conn.execute(
-            """SELECT c.id AS case_id,c.chat_id,json_extract(e.payload_json,'$.rupees') AS rupees
+            """SELECT c.id AS case_id,c.chat_id,e.id AS quote_id,e.event_type='cash_fee_corrected' AS corrected,
+                      json_extract(e.payload_json,'$.rupees') AS rupees
                FROM events e JOIN cases c ON c.id=e.case_id
-               WHERE e.event_type='cash_fee_quoted' AND c.chat_id IS NOT NULL
+               WHERE e.event_type IN ('cash_fee_quoted','cash_fee_corrected') AND c.chat_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM events newer WHERE newer.case_id=c.id AND newer.id>e.id
+                   AND newer.event_type IN ('cash_fee_quoted','cash_fee_corrected'))
                AND NOT EXISTS (SELECT 1 FROM events sent
-                   WHERE sent.case_id=c.id AND sent.event_type='cash_fee_sent')
+                   WHERE sent.case_id=c.id AND sent.event_type='cash_fee_sent'
+                   AND (json_extract(sent.payload_json,'$.quote_id')=e.id OR
+                       (e.event_type='cash_fee_quoted' AND json_extract(sent.payload_json,'$.quote_id') IS NULL)))
                AND (NOT EXISTS (SELECT 1 FROM events ack
                    WHERE ack.case_id=c.id AND ack.event_type='web_acknowledgement_queued')
                    OR EXISTS (SELECT 1 FROM events sent

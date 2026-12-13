@@ -90,6 +90,26 @@ function renderStaffDashboard() {
   commissions.replaceChildren();
   if (role === 'admin') {
     commissions.append(element('h2', t('Commission register')));
+    const rateForm = element('form', '');
+    const rateLabel = element('label', t('Commission rate for new quotes (%)'));
+    const rate = element('input', '');
+    Object.assign(rate, {type: 'number', min: '0', max: '100', step: '0.01', required: true});
+    rate.value = String((staffDashboard.commission_rate_bps ?? 500) / 100);
+    rateLabel.append(rate);
+    const saveRate = element('button', t('Save rate'));
+    rateForm.append(rateLabel, saveRate);
+    rateForm.onsubmit = async event => {
+      event.preventDefault();
+      saveRate.disabled = true;
+      try {
+        await request('/commission-rate', {rate_bps: Math.round(rate.valueAsNumber * 100)});
+        await load();
+      } catch (error) {
+        byId('staff-notice').textContent = error.message;
+        saveRate.disabled = false;
+      }
+    };
+    commissions.append(rateForm);
     for (const row of staffDashboard.commissions || []) {
       const form = element('form', '');
       const label = element('label', row.case_id + ' · ' + currency(row.payable_paise) + ' · ' + t('Collected in rupees'));
@@ -290,17 +310,30 @@ function openReport(row) {
     button.onclick = () => act('/ack', {id: row.id}, button, status);
     details.append(button);
   }
-  if (row.can_quote && row.cash_fee == null) {
+  if (row.can_quote) {
     const form = element('form', '');
-    const label = element('label', t('Demo consultation fee in rupees'));
+    const correction = row.cash_fee != null;
+    const label = element('label', t(correction ? 'Corrected cash fee in rupees' : 'Cash consultation fee in rupees'));
     const amount = element('input', '');
     Object.assign(amount, {type: 'number', min: '1', max: '1000000', step: '1', required: true});
     label.append(amount);
-    const button = element('button', t('Send cash fee'));
-    form.append(label, button);
+    const button = element('button', t(correction ? 'Send corrected fee' : 'Send cash fee'));
+    form.append(label);
+    const reason = element('input', '');
+    if (correction) {
+      const reasonLabel = element('label', t('Reason for correction'));
+      Object.assign(reason, {type: 'text', required: true, maxLength: 200});
+      reasonLabel.append(reason);
+      form.append(reasonLabel);
+    }
+    form.append(button);
     form.onsubmit = event => {
       event.preventDefault();
-      act('/fee', {id: row.id, rupees: amount.valueAsNumber}, button, status);
+      const data = {id: row.id, rupees: amount.valueAsNumber};
+      if (correction) {
+        Object.assign(data, {previous: row.cash_fee, reason: reason.value});
+      }
+      act(correction ? '/fee-correction' : '/fee', data, button, status);
     };
     details.append(form);
   }

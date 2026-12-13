@@ -63,9 +63,12 @@ async def _send_review_updates(application: Any) -> None:
         case_id = fee["case_id"]
         amount = fee["rupees"]
         with use_language(db.chat_language(fee["chat_id"])):
-            message = ui(
-                f"<b>ಸಮಾಲೋಚನೆ ಶುಲ್ಕ · ₹{amount}</b>\nನಗದು · ಇದು ಮಾದರಿ ಶುಲ್ಕ. ಈಗ ಹಣ ಕೊಡಬೇಕಿಲ್ಲ.",
-                f"<b>Consultation fee · ₹{amount}</b>\nCash quote · No payment is due.",
+            if fee["corrected"]:
+                title = ui("ತಿದ್ದುಪಡಿ ಮಾಡಿದ ಸಮಾಲೋಚನೆ ಶುಲ್ಕ", "Corrected consultation fee")
+            else:
+                title = ui("ಸಮಾಲೋಚನೆ ಶುಲ್ಕ", "Consultation fee")
+            message = f"<b>{title} · ₹{amount}</b>\n" + ui(
+                "ನಗದು · ಇದು ಮಾದರಿ ಶುಲ್ಕ. ಈಗ ಹಣ ಕೊಡಬೇಕಿಲ್ಲ.", "Cash quote · No payment is due.",
             )
             markup = InlineKeyboardMarkup([[
                 InlineKeyboardButton(ui("ಮುಖ್ಯ ಮೆನು", "Main menu"), callback_data=f"fee-home:{case_id}"),
@@ -74,7 +77,7 @@ async def _send_review_updates(application: Any) -> None:
             await application.bot.send_message(chat_id=fee["chat_id"], text=message, parse_mode="HTML", reply_markup=markup)
         except Exception:
             continue
-        db.log_event("cash_fee_sent", case_id=case_id, actor="telegram")
+        db.log_event("cash_fee_sent", case_id=case_id, actor="telegram", payload={"quote_id": fee["quote_id"]})
 
 
 def start_scheduler(application: Any) -> AsyncIOScheduler:

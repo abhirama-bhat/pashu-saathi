@@ -111,6 +111,31 @@ class ReminderDeliveryTests(unittest.TestCase):
         self.assertIn("₹200", fee.kwargs["text"])
         self.assertEqual(fee.kwargs["reply_markup"].inline_keyboard[0][0].text, "Main menu")
 
+    def test_fee_correction_notifies_once_and_preserves_original_commission_rate(self) -> None:
+        case_id = db.create_case(chat_id=101, animal_id=self.animal_id, source="telegram_text", status="awaiting_human_ack")
+        actor = "simulated_team_member:202"
+        self.assertTrue(db.acknowledge_case(case_id, actor))
+        self.assertTrue(db.quote_cash_fee(case_id, actor, 300))
+        db.set_chat_language(101, "en")
+        send_message = AsyncMock()
+        application = SimpleNamespace(bot=SimpleNamespace(send_message=send_message))
+        asyncio.run(scheduler._send_review_updates(application))
+        self.assertTrue(db.set_commission_rate("admin", 750))
+        self.assertFalse(db.correct_cash_fee(case_id, "simulated_team_member:303", 300, 400, "Wrong amount"))
+        self.assertFalse(db.correct_cash_fee(case_id, actor, 200, 400, "Stale amount"))
+        self.assertTrue(db.correct_cash_fee(case_id, actor, 300, 400, "Wrong amount"))
+        asyncio.run(scheduler._send_review_updates(application))
+        asyncio.run(scheduler._send_review_updates(application))
+        self.assertEqual(send_message.await_count, 2)
+        self.assertIn("Corrected consultation fee · ₹400", send_message.await_args.kwargs["text"])
+        row = db.commission_register()[0]
+        self.assertEqual((row["fee_rupees"], row["rate_bps"], row["payable_paise"]), (400, 500, 2000))
+        next_case = db.create_case(chat_id=101, animal_id=self.animal_id, source="telegram_text", status="awaiting_human_ack")
+        self.assertTrue(db.acknowledge_case(next_case, actor))
+        self.assertTrue(db.quote_cash_fee(next_case, actor, 400))
+        rows = {item["case_id"]: item for item in db.commission_register()}
+        self.assertEqual(rows[next_case]["payable_paise"], 3000)
+
 
 if __name__ == "__main__":
     unittest.main()

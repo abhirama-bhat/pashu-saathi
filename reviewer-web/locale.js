@@ -1,4 +1,10 @@
 const kannada = {
+  'Commission rate for new quotes (%)': 'ಹೊಸ ಶುಲ್ಕಗಳಿಗೆ ಕಮಿಷನ್ ದರ (%)',
+  'Save rate': 'ದರ ಉಳಿಸಿ',
+  'Cash consultation fee in rupees': 'ನಗದು ಸಮಾಲೋಚನೆ ಶುಲ್ಕ (ರೂಪಾಯಿಗಳಲ್ಲಿ)',
+  'Corrected cash fee in rupees': 'ತಿದ್ದುಪಡಿ ಮಾಡಿದ ನಗದು ಶುಲ್ಕ (ರೂಪಾಯಿಗಳಲ್ಲಿ)',
+  'Reason for correction': 'ತಿದ್ದುಪಡಿಯ ಕಾರಣ',
+  'Send corrected fee': 'ತಿದ್ದುಪಡಿ ಮಾಡಿದ ಶುಲ್ಕ ಕಳುಹಿಸಿ',
   'Commission register': 'ಕಮಿಷನ್ ದಾಖಲೆ',
   'Collected in rupees': 'ಸಂಗ್ರಹಿಸಿದ ಮೊತ್ತ (ರೂಪಾಯಿಗಳಲ್ಲಿ)',
   'Record collection': 'ಸಂಗ್ರಹಿಸಿದ ಮೊತ್ತವನ್ನು ದಾಖಲಿಸಿ',
