@@ -33,6 +33,7 @@ class Settings:
     escalation_chat_ids: tuple[int, ...] = _ids("ESCALATION_CHAT_IDS")
     urgent_escalation_chat_ids: tuple[int, ...] = _ids("URGENT_ESCALATION_CHAT_IDS")
     emergency_windows_enabled: bool = os.getenv("EMERGENCY_WINDOWS_ENABLED", "1") == "1"
+    standard_broadcast_enabled: bool = os.getenv("STANDARD_BROADCAST_ENABLED", "1") == "1"
     emergency_vip_seconds: int = max(1, int(os.getenv("EMERGENCY_VIP_SECONDS", "300")))
     emergency_regular_seconds: int = max(1, int(os.getenv("EMERGENCY_REGULAR_SECONDS", "600")))
     consultation_commission_bps: int = int(os.getenv("CONSULTATION_COMMISSION_BPS", "500"))

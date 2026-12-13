@@ -4,7 +4,9 @@ const byId = id => document.getElementById(id);
 const login = byId('login');
 const notice = byId('notice');
 const palette = byId('palette');
-let auth = '';
+const sessionKey = 'pashu-dashboard-session';
+let auth = sessionStorage.getItem(sessionKey) || '';
+let staffDashboard = null;
 let cases = [];
 let history = false;
 let generation = 0;
@@ -33,6 +35,17 @@ async function load() {
   const previous = cases.find(row => row.id === openCaseId);
   const data = await request();
   if (current !== generation) return;
+  byId('entrance').hidden = true;
+  if (data.role === 'admin' || data.role === 'cooperative') {
+    staffDashboard = data;
+    byId('registry').hidden = true;
+    byId('staff-dashboard').hidden = false;
+    byId('staff-notice').textContent = '';
+    renderStaffDashboard();
+    return;
+  }
+  staffDashboard = null;
+  byId('staff-dashboard').hidden = true;
   cases = data.cases;
   byId('entrance').hidden = true;
   byId('registry').hidden = false;
@@ -53,6 +66,21 @@ async function load() {
     if (linked) selectView(linked.status === 'closed' ? 'history' : 'open', linked);
     else if (openCaseId) clearReport();
   }
+}
+
+function renderStaffDashboard() {
+  const {role, metrics} = staffDashboard;
+  const currency = paise => new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'}).format(paise / 100);
+  const rows = role === 'admin'
+    ? [['Farmer registrations', metrics.farmers], ['Open cases', metrics.open_cases], ['Outcomes recorded', metrics.closed_cases],
+       ['Commission payable', currency(metrics.payable_paise)], ['Commission collected', currency(metrics.collected_paise)]]
+    : [['Associated reviewers', metrics.reviewers], ['Consented consultations completed', metrics.closed_cases]];
+  byId('staff-title').textContent = t(role === 'admin' ? 'Administrator dashboard' : 'Cooperative dashboard');
+  byId('staff-metrics').replaceChildren(...rows.map(([label, value]) => {
+    const metric = element('p', '');
+    metric.append(element('strong', value), ' ', element('span', t(label)));
+    return metric;
+  }));
 }
 
 function renderPhotoAnalysis(panel, row) {
@@ -275,7 +303,8 @@ login.onsubmit = async event => {
     const {token} = await request('/verify-code', {contact, code: data.get('code')});
     auth = 'Basic ' + btoa(contact + ':' + token);
     await load();
-    if (!location.hash) selectView('open');
+    sessionStorage.setItem(sessionKey, auth);
+    if (!staffDashboard && !location.hash) selectView('open');
     login.reset();
   } catch (error) {
     auth = '';
@@ -289,14 +318,21 @@ byId('back-to-list').onclick = () => { clearReport(); render(); byId('search').f
 byId('search').oninput = render;
 byId('queue-filter').onchange = render;
 function offline(error) {
+  if (staffDashboard) {
+    byId('staff-notice').textContent = error.message;
+    return;
+  }
   byId('connection').dataset.online = 'false';
   byId('connection').textContent = t('Case service unavailable');
   byId('workspace-notice').textContent = error.message;
 }
 byId('refresh').onclick = () => load().catch(offline);
-byId('logout').onclick = () => {
+byId('staff-refresh').onclick = () => load().catch(offline);
+function resetSession() {
   generation++;
   auth = '';
+  staffDashboard = null;
+  sessionStorage.removeItem(sessionKey);
   codeRequested = false;
   byId('entrance').classList.remove('verifying');
   byId('otp-label').hidden = true;
@@ -307,9 +343,16 @@ byId('logout').onclick = () => {
   byId('details').replaceChildren();
   clearReport();
   byId('registry').hidden = true;
+  byId('staff-dashboard').hidden = true;
   byId('entrance').hidden = false;
   login.elements.contact.focus();
-};
+}
+function logout() {
+  request('/logout', {}).catch(() => {});
+  resetSession();
+}
+byId('logout').onclick = logout;
+byId('staff-logout').onclick = logout;
 function renderCommands() {
   const search = byId('command-input').value.trim().toLowerCase();
   const results = [
@@ -326,7 +369,7 @@ function renderCommands() {
   }));
 }
 function showCommands() {
-  if (!auth || palette.open) return;
+  if (!auth || staffDashboard || palette.open) return;
   byId('command-input').value = '';
   renderCommands();
   palette.showModal();
@@ -349,10 +392,12 @@ installLanguageSwitch(() => {
   const active = document.querySelector('nav button[aria-current="page"]');
   const selected = cases.find(row => row.id === openCaseId);
   const draftFee = byId('details').querySelector('input[type=number]')?.value;
-  if (auth) selectView(active?.id || 'open', selected);
+  if (staffDashboard) renderStaffDashboard();
+  else if (auth) selectView(active?.id || 'open', selected);
   const fee = byId('details').querySelector('input[type=number]');
   if (fee && draftFee != null) fee.value = draftFee;
 });
+if (auth) load().catch(() => resetSession());
 setInterval(() => {
   if (auth && !document.hidden && !document.activeElement.closest('.queue')) load().catch(offline);
 }, 15000);

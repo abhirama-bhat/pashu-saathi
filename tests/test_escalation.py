@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,6 +121,30 @@ class EscalationWorkflowTests(unittest.TestCase):
         self.assertIn("Photo assessment unavailable.", caption)
         self.assertIn("Simulated contact · Not veterinary review", caption)
         self.assertEqual(application.bot.send_message.await_args.kwargs["chat_id"], 101)
+
+    def test_normal_broadcast_stays_open_and_only_one_reviewer_can_accept(self) -> None:
+        escalation.settings.standard_broadcast_enabled = True
+        case_id = self.create_open_case(source="telegram_photo")
+        photo = Path(self.temp_dir.name) / "fixture.jpg"
+        photo.write_bytes(b"mock photo")
+        db.add_case_attachment(case_id, photo)
+        application = self.create_application()
+        actors = ("simulated_team_member:9001", "simulated_team_member:9002")
+        with patch.dict(escalation.os.environ, {"TELEGRAM_ROLEPLAY_PHOTOS_AFTER": "2020"}):
+            attachment = db.next_demo_photo("2020")
+            db.save_demo_photo_assessment(attachment["id"], {
+                "status": "ready", "findings": ["Visible patch"], "possible_conditions": [],
+            })
+            self.assertEqual(asyncio.run(escalation.send_attempt(application, case_id)), "sent")
+        self.assertEqual({call.kwargs["chat_id"] for call in application.bot.send_photo.await_args_list}, {9001, 9002})
+        self.assertTrue(all("Visible patch" in call.kwargs["caption"] for call in application.bot.send_photo.await_args_list))
+        self.assertIsNone(db.get_case(case_id)["next_attempt_at"])
+        self.assertEqual([len(db.reviewer_cases(actor)) for actor in actors], [1, 1])
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda actor: db.acknowledge_case(case_id, actor, assigned_only=True), actors))
+        self.assertEqual(results.count(True), 1)
+        self.assertEqual(db.get_case(case_id)["acknowledged_by"], actors[results.index(True)])
+        self.assertEqual(db.reviewer_cases(actors[results.index(False)]), [])
 
     def test_failed_send_is_recorded_and_remains_retryable(self) -> None:
         case_id = self.create_open_case()

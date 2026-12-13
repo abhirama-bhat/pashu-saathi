@@ -119,6 +119,9 @@ async def send_attempt(application: Any, case_id: str) -> str:
             if any(event["event_type"] == "roleplay_photo_assessment_bypassed" for event in db.events_for_case(case_id)):
                 assessment = {"status": "unavailable"}
 
+    if route == "standard" and getattr(settings, "standard_broadcast_enabled", False):
+        return await _broadcast_standard(application, case, targets, photo, assessment)
+
     attempts_per_contact = max(1, settings.retries_before_fallback + 1)
     maximum_attempts = attempts_per_contact * len(targets)
     if int(case["attempt_count"]) >= maximum_attempts:
@@ -155,6 +158,51 @@ async def send_attempt(application: Any, case_id: str) -> str:
     earlier_photo_delivery = case["source"] == "telegram_photo" and any(
         event["event_type"] == "escalation_summary_sent" for event in db.events_for_case(case_id)
     )
+    result, summary_sent = await _deliver_offer(
+        application, case, targets[target_index], target_index, route, contact_stage, photo, assessment,
+    )
+
+    attempt_count = attempt_number
+    exhausted = attempt_count >= maximum_attempts
+    already_delivered = summary_sent or any(
+        event["event_type"] == "escalation_summary_sent"
+        for event in db.events_for_case(case_id)
+    )
+    status = "awaiting_human_ack" if already_delivered else "delivery_unconfirmed"
+    db.update_case(
+        case_id,
+        expected_status="sending_contact",
+        status=status,
+        attempt_count=attempt_count,
+        # Even the final recipient gets a complete acknowledgement window after
+        # the last notification before we tell the caretaker nobody replied.
+        next_attempt_at=_next_attempt_time(),
+    )
+    db.log_event(
+        "escalation_attempt",
+        case_id=case_id,
+        actor="telegram",
+        payload={
+            "result": result,
+            "target_index": target_index,
+            "route": route,
+            "contact_stage": contact_stage,
+            "attempt": attempt_count,
+            "simulated": True,
+        },
+    )
+    if summary_sent and not earlier_photo_delivery:
+        await _notify_photo_sent(application, case)
+    if exhausted:
+        return "awaiting_final_ack_window"
+    return result
+
+
+async def _deliver_offer(
+    application: Any, case: dict, contact: int, target_index: int, route: str,
+    contact_stage: str, photo: dict | None, assessment: dict | None,
+) -> tuple[str, bool]:
+    case_id = case["id"]
     summary_sent = False
     try:
         markup = InlineKeyboardMarkup(
@@ -165,22 +213,22 @@ async def send_attempt(application: Any, case_id: str) -> str:
             try:
                 with open(photo["path"], "rb") as photo_file:
                     await application.bot.send_photo(
-                        chat_id=targets[target_index], photo=photo_file, caption=caption, reply_markup=markup,
+                        chat_id=contact, photo=photo_file, caption=caption, reply_markup=markup,
                     )
             except FileNotFoundError:
                 await application.bot.send_message(
-                    chat_id=targets[target_index], text=caption + "\nOriginal photo unavailable.", reply_markup=markup,
+                    chat_id=contact, text=caption + "\nOriginal photo unavailable.", reply_markup=markup,
                 )
         else:
             await application.bot.send_message(
-                chat_id=targets[target_index], text=_summary(case), reply_markup=markup,
+                chat_id=contact, text=_summary(case), reply_markup=markup,
             )
         summary_sent = True
         db.log_event(
             "escalation_summary_sent",
             case_id=case_id,
             actor="telegram",
-            payload={"target_index": target_index, "reviewer_actor": f"simulated_team_member:{targets[target_index]}",
+            payload={"target_index": target_index, "reviewer_actor": f"simulated_team_member:{contact}",
                      "route": route, "contact_stage": contact_stage, "simulated": True},
         )
         for attachment in [] if photo is not None else db.case_attachments(case_id):
@@ -189,7 +237,7 @@ async def send_attempt(application: Any, case_id: str) -> str:
                 try:
                     with open(path, "rb") as photo_file:
                         sent_photo = await application.bot.send_photo(
-                            chat_id=targets[target_index],
+                            chat_id=contact,
                             photo=photo_file,
                             caption=(
                                 "SIMULATED DEMO CONTACT — NOT A VETERINARIAN REVIEW. "
@@ -202,7 +250,7 @@ async def send_attempt(application: Any, case_id: str) -> str:
                             "target_index": target_index,
                             "simulated": True,
                             "attachment_id": attachment["id"],
-                            "reviewer_actor": f"simulated_team_member:{targets[target_index]}",
+                            "reviewer_actor": f"simulated_team_member:{contact}",
                             "message_id": getattr(sent_photo, "message_id", None)
                             if isinstance(getattr(sent_photo, "message_id", None), int) else None,
                         },
@@ -234,36 +282,12 @@ async def send_attempt(application: Any, case_id: str) -> str:
             },
         )
 
-    attempt_count = attempt_number
-    exhausted = attempt_count >= maximum_attempts
-    already_delivered = summary_sent or any(
-        event["event_type"] == "escalation_summary_sent"
-        for event in db.events_for_case(case_id)
-    )
-    status = "awaiting_human_ack" if already_delivered else "delivery_unconfirmed"
-    db.update_case(
-        case_id,
-        expected_status="sending_contact",
-        status=status,
-        attempt_count=attempt_count,
-        # Even the final recipient gets a complete acknowledgement window after
-        # the last notification before we tell the caretaker nobody replied.
-        next_attempt_at=_next_attempt_time(),
-    )
-    db.log_event(
-        "escalation_attempt",
-        case_id=case_id,
-        actor="telegram",
-        payload={
-            "result": result,
-            "target_index": target_index,
-            "route": route,
-            "contact_stage": contact_stage,
-            "attempt": attempt_count,
-            "simulated": True,
-        },
-    )
-    if case["source"] == "telegram_photo" and summary_sent and not earlier_photo_delivery and case.get("chat_id"):
+    return result, summary_sent
+
+
+async def _notify_photo_sent(application: Any, case: dict) -> None:
+    case_id = case["id"]
+    if case["source"] == "telegram_photo" and case.get("chat_id"):
         try:
             with use_language(db.chat_language(case["chat_id"])):
                 message = ui(
@@ -274,9 +298,42 @@ async def send_attempt(application: Any, case_id: str) -> str:
         except Exception as exc:
             db.log_event("caretaker_sent_status_failed", case_id=case_id, actor="telegram",
                          payload={"error_type": type(exc).__name__})
-    if exhausted:
-        return "awaiting_final_ack_window"
-    return result
+
+
+async def _broadcast_standard(
+    application: Any, case: dict, targets: tuple[int, ...], photo: dict | None, assessment: dict | None,
+) -> str:
+    case_id = case["id"]
+    events = db.events_for_case(case_id)
+    offered = {
+        event["payload"].get("reviewer_actor")
+        for event in events if event["event_type"] == "escalation_summary_sent"
+    }
+    pending = [(index, chat_id) for index, chat_id in enumerate(targets)
+               if f"simulated_team_member:{chat_id}" not in offered]
+    attempt = db.claim_escalation_attempt(case_id, case["status"], case["attempt_count"])
+    if attempt is None:
+        return "already_in_flight"
+    if not any(event["event_type"] == "standard_broadcast_started" for event in events):
+        db.log_event("standard_broadcast_started", case_id=case_id, actor="scheduler")
+    if assessment and assessment["status"] == "pending":
+        db.log_event("roleplay_photo_assessment_bypassed", case_id=case_id, actor="scheduler")
+    results = await asyncio.gather(*(
+        _deliver_offer(application, case, chat_id, index, "standard", "standard_contact", photo, assessment)
+        for index, chat_id in pending
+    ))
+    sent_count = sum(summary_sent for _, summary_sent in results)
+    should_retry = sent_count < len(pending) and attempt <= settings.retries_before_fallback
+    db.update_case(
+        case_id, expected_status="sending_contact",
+        status="awaiting_human_ack" if offered or sent_count else "delivery_unconfirmed",
+        next_attempt_at=_next_attempt_time() if should_retry else None,
+    )
+    if sent_count and not offered:
+        await _notify_photo_sent(application, case)
+    if sent_count:
+        return "partial" if any(result != "sent" for result, _ in results) else "sent"
+    return "already_delivered" if offered else "failed"
 
 
 async def _send_emergency_window(application: Any, case: dict, targets: tuple[int, ...], vip_count: int) -> str:

@@ -1,4 +1,11 @@
 const kannada = {
+  'Administrator dashboard': 'ನಿರ್ವಾಹಕರ ಪುಟ',
+  'Cooperative dashboard': 'ಸಹಕಾರ ಸಂಘದ ಪುಟ',
+  'Farmer registrations': 'ನೋಂದಾಯಿತ ರೈತರು',
+  'Commission payable': 'ಪಾವತಿಸಬೇಕಾದ ಕಮಿಷನ್',
+  'Commission collected': 'ಸ್ವೀಕರಿಸಿದ ಕಮಿಷನ್',
+  'Associated reviewers': 'ಸಂಘದ ಪರಿಶೀಲಕರು',
+  'Consented consultations completed': 'ಒಪ್ಪಿಗೆ ನೀಡಿದ ಪೂರ್ಣಗೊಂಡ ಸಮಾಲೋಚನೆಗಳು',
   'Emergency contact requested': 'ತುರ್ತು ಸಂಪರ್ಕ ವಿನಂತಿಸಲಾಗಿದೆ',
   'Case location': 'ವರದಿಯ ಸ್ಥಳ',
   'Open map': 'ನಕ್ಷೆ ತೆರೆಯಿರಿ',

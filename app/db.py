@@ -683,14 +683,19 @@ _CURRENT_REVIEWER = """(
     WHERE e.case_id=cases.id AND e.event_type='escalation_summary_sent'
     ORDER BY e.id DESC LIMIT 1
 )"""
+_STANDARD_BROADCAST = """EXISTS (
+    SELECT 1 FROM events b WHERE b.case_id=cases.id AND b.event_type='standard_broadcast_started'
+)"""
 _OFFER_AVAILABLE = f"""(
     (NOT EXISTS (SELECT 1 FROM emergency_windows w WHERE w.case_id=cases.id)
+        AND NOT {_STANDARD_BROADCAST}
         AND {_CURRENT_REVIEWER}=:actor)
     OR EXISTS (
-        SELECT 1 FROM emergency_windows w JOIN events e ON e.case_id=w.case_id
-        WHERE w.case_id=cases.id AND w.expires_at>:now
-        AND e.event_type='escalation_summary_sent'
+        SELECT 1 FROM events e WHERE e.case_id=cases.id AND e.event_type='escalation_summary_sent'
         AND json_extract(e.payload_json, '$.reviewer_actor')=:actor
+        AND ({_STANDARD_BROADCAST} OR EXISTS (
+            SELECT 1 FROM emergency_windows w WHERE w.case_id=cases.id AND w.expires_at>:now
+        ))
     )
 )"""
 
@@ -700,6 +705,33 @@ def emergency_window(case_id: str, backup_at: str, expires_at: str) -> dict[str,
         conn.execute("INSERT OR IGNORE INTO emergency_windows VALUES(?,?,?)", (case_id, backup_at, expires_at))
         row = conn.execute("SELECT backup_at,expires_at FROM emergency_windows WHERE case_id=?", (case_id,)).fetchone()
     return dict(row)
+
+
+def admin_dashboard_metrics() -> dict[str, int]:
+    with connection() as conn:
+        row = conn.execute(
+            """SELECT (SELECT COUNT(*) FROM telegram_households) AS farmers,
+                      (SELECT COUNT(*) FROM cases WHERE status!='closed') AS open_cases,
+                      (SELECT COUNT(*) FROM cases WHERE status='closed') AS closed_cases,
+                      (SELECT COALESCE(SUM(payable_paise),0) FROM consultation_commissions) AS payable_paise,
+                      (SELECT COALESCE(SUM(collected_paise),0) FROM consultation_commissions) AS collected_paise"""
+        ).fetchone()
+    return dict(row)
+
+
+def cooperative_dashboard_metrics(reviewer_chat_ids: tuple[int, ...]) -> dict[str, int]:
+    actors = tuple(f"simulated_team_member:{chat_id}" for chat_id in reviewer_chat_ids)
+    if not actors:
+        return {"reviewers": 0, "closed_cases": 0}
+    placeholders = ",".join("?" for _ in actors)
+    with connection() as conn:
+        count = conn.execute(
+            f"""SELECT COUNT(*) FROM cases c JOIN animals a ON a.id=c.animal_id
+                JOIN households h ON h.id=a.household_id
+                WHERE c.status='closed' AND c.outcome='completed' AND h.cooperative_consent=1
+                AND c.acknowledged_by IN ({placeholders})""", actors,
+        ).fetchone()[0]
+    return {"reviewers": len(actors), "closed_cases": count}
 
 
 def reviewer_cases(actor: str) -> list[dict[str, Any]]:
@@ -816,7 +848,7 @@ def acknowledge_case(
         cur = conn.execute(
             f"""UPDATE cases SET status='acknowledged',acknowledged_by=:actor,next_attempt_at=NULL,updated_at=:now
                 WHERE id=:case_id AND status IN ('awaiting_human_ack','delivery_unconfirmed','sending_contact')
-                AND ((:assigned_only=0 AND NOT EXISTS
+                AND ((:assigned_only=0 AND NOT {_STANDARD_BROADCAST} AND NOT EXISTS
                     (SELECT 1 FROM emergency_windows w WHERE w.case_id=cases.id)) OR {_OFFER_AVAILABLE})""",
             {"actor": actor, "now": timestamp, "case_id": case_id, "assigned_only": assigned_only},
         )

@@ -29,9 +29,24 @@ def reviewer_id(contact):
     return None
 
 
+def dashboard_account(contact):
+    reviewer = reviewer_id(contact)
+    if reviewer is not None:
+        return reviewer, "reviewer", ()
+    entry = json.loads(os.environ.get("STAFF_ACCOUNTS", "{}")).get(contact, {})
+    chat_id, role = entry.get("chat_id"), entry.get("role")
+    if type(chat_id) is not int or chat_id < 1 or role not in {"admin", "cooperative"}:
+        return None
+    roster = (*settings.escalation_chat_ids, *settings.urgent_escalation_chat_ids)
+    if chat_id in roster:
+        return None
+    scope = tuple(sorted({item for item in entry.get("reviewer_chat_ids", []) if type(item) is int and item in roster}))
+    return chat_id, role, scope
+
+
 def send_code(contact):
-    chat_id = reviewer_id(contact)
-    if chat_id is None:
+    account = dashboard_account(contact)
+    if account is None:
         _logger.warning("Reviewer OTP request did not match a configured contact")
         return
     now = time.monotonic()
@@ -40,11 +55,11 @@ def send_code(contact):
         if previous and now - previous[1] < 60:
             return
         code = f"{secrets.randbelow(1000000):06d}"
-        _codes[contact] = (code, now, 5)
+        _codes[contact] = (code, now, 5, account)
     try:
         response = httpx.post(
             f"https://api.telegram.org/bot{settings.telegram_token}/sendMessage",
-            json={"chat_id": chat_id, "text": f"Pashu Saathi dashboard sign-in code: {code}. Expires in 5 minutes."},
+            json={"chat_id": account[0], "text": f"Pashu Saathi dashboard sign-in code: {code}. Expires in 5 minutes."},
             timeout=8,
         )
         response.raise_for_status()
@@ -52,25 +67,26 @@ def send_code(contact):
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
         _logger.warning("Telegram OTP delivery failed (%s)", status)
         with _lock:
-            if _codes.get(contact) == (code, now, 5):
+            if _codes.get(contact) == (code, now, 5, account):
                 _codes.pop(contact)
     else:
         _logger.info("Telegram accepted reviewer OTP delivery")
 
 
 def verify_code(contact, code):
+    account = dashboard_account(contact)
     with _lock:
         pending = _codes.get(contact)
         now = time.monotonic()
-        if not pending or now - pending[1] >= 300 or pending[2] == 0:
+        if not account or not pending or pending[3] != account or now - pending[1] >= 300 or pending[2] == 0:
             return None
-        expected, issued, remaining = pending
+        expected, issued, remaining, _ = pending
         if not hmac.compare_digest(expected, code):
-            _codes[contact] = (expected, issued, remaining - 1)
+            _codes[contact] = (expected, issued, remaining - 1, account)
             return None
-        _codes[contact] = ("", issued, 0)
+        _codes[contact] = ("", issued, 0, account)
         token = secrets.token_urlsafe(32)
-        _sessions[contact] = (token, now + 3600)
+        _sessions[contact] = (token, now + 3600, account)
         return token
 
 
@@ -82,12 +98,12 @@ def authenticate(header):
         contact, key = base64.b64decode(encoded, validate=True).decode().split(":", 1)
     except (ValueError, AttributeError):
         return None
-    chat_id = reviewer_id(contact)
+    account = dashboard_account(contact)
     with _lock:
         session = _sessions.get(contact)
-    if chat_id is not None and session and time.monotonic() < session[1] and key.isascii():
+    if account is not None and session and account == session[2] and time.monotonic() < session[1] and key.isascii():
         if hmac.compare_digest(session[0], key):
-            return f"simulated_team_member:{chat_id}"
+            return contact, account
     return None
 
 
@@ -102,11 +118,17 @@ class ReviewerHandler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_GET(self):
-        actor = authenticate(self.headers.get("Authorization", ""))
-        if not actor:
+        session = authenticate(self.headers.get("Authorization", ""))
+        if not session:
             return self.reply(401, {"error": "Check your contact and access key."})
         if self.path != "/api/reviewer":
             return self.reply(404, {})
+        _, (chat_id, role, scope) = session
+        if role == "admin":
+            return self.reply(200, {"role": role, "metrics": db.admin_dashboard_metrics()})
+        if role == "cooperative":
+            return self.reply(200, {"role": role, "metrics": db.cooperative_dashboard_metrics(scope)})
+        actor = f"simulated_team_member:{chat_id}"
         fields = ("id", "animal_name", "animal_id", "status", "contact_priority", "next_attempt_at",
                   "updated_at", "outcome", "cash_fee")
         cases = [
@@ -123,7 +145,7 @@ class ReviewerHandler(BaseHTTPRequestHandler):
              "can_quote": case["status"] == "acknowledged" and case["chat_id"] is not None}
             for case in db.reviewer_cases(actor)
         ]
-        self.reply(200, {"cases": cases})
+        self.reply(200, {"role": "reviewer", "cases": cases})
 
     def do_POST(self):
         try:
@@ -148,9 +170,17 @@ class ReviewerHandler(BaseHTTPRequestHandler):
                 if token:
                     return self.reply(200, {"token": token})
             return self.reply(401, {"error": "Check the Telegram code or request a new one."})
-        actor = authenticate(self.headers.get("Authorization", ""))
-        if not actor:
+        session = authenticate(self.headers.get("Authorization", ""))
+        if not session:
             return self.reply(401, {})
+        contact, (chat_id, role, _) = session
+        if self.path == "/api/reviewer/logout":
+            with _lock:
+                _sessions.pop(contact, None)
+            return self.reply(200, {"ok": True})
+        if role != "reviewer":
+            return self.reply(403, {"error": "Reviewer access required."})
+        actor = f"simulated_team_member:{chat_id}"
         try:
             case_id = body["id"]
             if not isinstance(case_id, str) or len(case_id) > 32:

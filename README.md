@@ -57,4 +57,8 @@ The live deployment uses `ANALYZE_REGISTERED_FARMER_PHOTOS=1`. Registered farmer
 
 Validate the candidate in a separate local environment with `python -m unittest discover -s tests -q`. Test transports are mocked. The candidate uses additive SQLite tables on startup.
 
+The candidate broadcasts ordinary cases to the regular reviewer roster by default. A reviewer needs a recorded delivery to accept. The first acceptance is exclusive, and an unanswered standard case remains open.
+
+The candidate also uses the same sign-in URL for the reviewer, administrator and cooperative views. Configure private `STAFF_ACCOUNTS` as a JSON object keyed by login contact. Each entry has a Telegram `chat_id` and a `role` of `admin` or `cooperative`. For a cooperative, `reviewer_chat_ids` restricts aggregate results to associated reviewers. The cooperative view includes only household-opted-in completions. Staff views are read-only.
+
 The repository contains application source, static dashboard assets, and configuration templates. Keep real credentials, account lists, case data, and model files in private runtime storage.

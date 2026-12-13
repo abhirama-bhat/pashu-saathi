@@ -74,6 +74,19 @@ class DatabaseWorkflowTests(unittest.TestCase):
         self.assertTrue(db.delete_case_content(case_id, 101)[0])
         self.assertIsNone(db.reviewer_case_location(case_id, assigned))
 
+    def test_cooperative_counts_only_opted_in_completions_with_associated_reviewers(self) -> None:
+        for farmer, reviewer, opted_in in ((101, 301, True), (102, 301, False), (103, 302, True)):
+            household = db.telegram_household(farmer)
+            with db.connection() as conn:
+                conn.execute("UPDATE households SET cooperative_consent=? WHERE id=?", (opted_in, household))
+            animal = db.create_animal(household, "Synthetic cow")
+            case = db.create_case(chat_id=farmer, animal_id=animal, source="telegram_photo", status="awaiting_human_ack")
+            actor = f"simulated_team_member:{reviewer}"
+            self.assertTrue(db.acknowledge_case(case, actor))
+            self.assertTrue(db.record_outcome(case, actor, "completed", only_acknowledger=True))
+        self.assertEqual(db.cooperative_dashboard_metrics((301,)), {"reviewers": 1, "closed_cases": 1})
+        self.assertEqual(db.cooperative_dashboard_metrics(()), {"reviewers": 0, "closed_cases": 0})
+
     def test_fee_quote_records_one_uncollected_commission_at_the_applicable_rate(self) -> None:
         case_id = db.create_case(chat_id=101, animal_id=None, source="telegram_text", status="awaiting_human_ack")
         actor = "simulated_team_member:9001"
