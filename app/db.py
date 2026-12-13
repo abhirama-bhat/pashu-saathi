@@ -143,6 +143,26 @@ def init_db() -> None:
                 media_type TEXT NOT NULL DEFAULT 'image',
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS case_locations (
+                case_id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+                state TEXT NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                landmark TEXT
+            );
+            CREATE TABLE IF NOT EXISTS emergency_windows (
+                case_id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+                backup_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS consultation_commissions (
+                case_id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,
+                fee_rupees INTEGER NOT NULL,
+                rate_bps INTEGER NOT NULL CHECK(rate_bps BETWEEN 0 AND 10000),
+                payable_paise INTEGER NOT NULL CHECK(payable_paise >= 0),
+                collected_paise INTEGER NOT NULL DEFAULT 0 CHECK(collected_paise >= 0),
+                recorded_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS demo_photo_assessments (
                 attachment_id INTEGER PRIMARY KEY REFERENCES case_attachments(id) ON DELETE CASCADE,
                 assessment_json TEXT NOT NULL
@@ -436,7 +456,9 @@ def list_emergency_contacts(active_only: bool = True) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def update_case(case_id: str, **fields: Any) -> None:
+def update_case(
+    case_id: str, *, expected_status: str | None = None, **fields: Any,
+) -> bool:
     allowed = {
         "animal_id", "source_text", "transcript", "facts_json", "status", "triage_status",
         "contact_priority", "rule_version", "llm_cache_hit", "attempt_count", "next_attempt_at",
@@ -444,11 +466,15 @@ def update_case(case_id: str, **fields: Any) -> None:
     }
     updates = {key: value for key, value in fields.items() if key in allowed}
     if not updates:
-        return
+        return False
     updates["updated_at"] = now_iso()
     assignments = ", ".join(f"{column}=?" for column in updates)
     with connection() as conn:
-        conn.execute(f"UPDATE cases SET {assignments} WHERE id=?", (*updates.values(), case_id))
+        row = conn.execute(
+            f"UPDATE cases SET {assignments} WHERE id=? AND (? IS NULL OR status=?)",
+            (*updates.values(), case_id, expected_status, expected_status),
+        )
+    return row.rowcount == 1
 
 
 def get_case(case_id: str) -> dict[str, Any] | None:
@@ -470,6 +496,57 @@ def get_case(case_id: str) -> dict[str, Any] | None:
 def get_case_for_chat(case_id: str, chat_id: int) -> dict[str, Any] | None:
     case = get_case(case_id)
     return case if case and case.get("chat_id") == chat_id else None
+
+
+def request_case_location(case_id: str, chat_id: int) -> bool:
+    with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """INSERT OR IGNORE INTO case_locations(case_id,state)
+               SELECT id,'requested' FROM cases WHERE id=? AND chat_id=? AND status!='closed'""",
+            (case_id, chat_id),
+        )
+        if row.rowcount != 1:
+            return False
+        conn.execute(
+            """UPDATE case_locations SET state='skipped' WHERE case_id!=?
+               AND state IN ('requested','manual') AND case_id IN (SELECT id FROM cases WHERE chat_id=?)""",
+            (case_id, chat_id),
+        )
+    return True
+
+
+def pending_case_location(chat_id: int) -> dict[str, Any] | None:
+    with connection() as conn:
+        row = conn.execute(
+            """SELECT l.case_id,l.state FROM case_locations l JOIN cases c ON c.id=l.case_id
+               WHERE c.chat_id=? AND c.status!='closed' AND l.state IN ('requested','manual')""", (chat_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def update_case_location(
+    case_id: str, chat_id: int, state: str, *, latitude: float | None = None,
+    longitude: float | None = None, landmark: str | None = None,
+) -> bool:
+    with connection() as conn:
+        row = conn.execute(
+            """UPDATE case_locations SET state=?,latitude=?,longitude=?,landmark=?
+               WHERE case_id=? AND state IN ('requested','manual')
+               AND case_id IN (SELECT id FROM cases WHERE chat_id=? AND status!='closed')""",
+            (state, latitude, longitude, landmark, case_id, chat_id),
+        )
+    return row.rowcount == 1
+
+
+def reviewer_case_location(case_id: str, actor: str) -> dict[str, Any] | None:
+    with connection() as conn:
+        row = conn.execute(
+            """SELECT l.latitude,l.longitude,l.landmark FROM case_locations l JOIN cases c ON c.id=l.case_id
+               WHERE l.case_id=? AND l.state='shared' AND c.acknowledged_by=?""",
+            (case_id, actor),
+        ).fetchone()
+    return dict(row) if row else None
 
 
 def delete_case_content(case_id: str, chat_id: int) -> tuple[bool, int, int]:
@@ -496,6 +573,7 @@ def delete_case_content(case_id: str, chat_id: int) -> tuple[bool, int, int]:
         if source_text and source_text != transcript:
             conn.execute("DELETE FROM llm_cache WHERE transcript=?", (source_text,))
         conn.execute("DELETE FROM case_attachments WHERE case_id=?", (case_id,))
+        conn.execute("DELETE FROM case_locations WHERE case_id=?", (case_id,))
         transcript_versions = conn.execute(
             "SELECT COUNT(*) FROM case_transcript_versions WHERE case_id=?",
             (case_id,),
@@ -605,6 +683,23 @@ _CURRENT_REVIEWER = """(
     WHERE e.case_id=cases.id AND e.event_type='escalation_summary_sent'
     ORDER BY e.id DESC LIMIT 1
 )"""
+_OFFER_AVAILABLE = f"""(
+    (NOT EXISTS (SELECT 1 FROM emergency_windows w WHERE w.case_id=cases.id)
+        AND {_CURRENT_REVIEWER}=:actor)
+    OR EXISTS (
+        SELECT 1 FROM emergency_windows w JOIN events e ON e.case_id=w.case_id
+        WHERE w.case_id=cases.id AND w.expires_at>:now
+        AND e.event_type='escalation_summary_sent'
+        AND json_extract(e.payload_json, '$.reviewer_actor')=:actor
+    )
+)"""
+
+
+def emergency_window(case_id: str, backup_at: str, expires_at: str) -> dict[str, str]:
+    with connection() as conn:
+        conn.execute("INSERT OR IGNORE INTO emergency_windows VALUES(?,?,?)", (case_id, backup_at, expires_at))
+        row = conn.execute("SELECT backup_at,expires_at FROM emergency_windows WHERE case_id=?", (case_id,)).fetchone()
+    return dict(row)
 
 
 def reviewer_cases(actor: str) -> list[dict[str, Any]]:
@@ -615,10 +710,10 @@ def reviewer_cases(actor: str) -> list[dict[str, Any]]:
                  WHERE case_id=cases.id AND event_type='cash_fee_quoted') AS cash_fee
                 FROM cases
                 LEFT JOIN animals ON animals.id=cases.animal_id
-                WHERE acknowledged_by=? OR
-                (status IN ('awaiting_human_ack','delivery_unconfirmed') AND {_CURRENT_REVIEWER}=?)
+                WHERE acknowledged_by=:actor OR
+                (status IN ('awaiting_human_ack','delivery_unconfirmed','sending_contact') AND {_OFFER_AVAILABLE})
                 ORDER BY cases.updated_at DESC""",
-            (actor, actor),
+            {"actor": actor, "now": now_iso()},
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -672,6 +767,10 @@ def demo_photo_assessments(case_id: str, after: str) -> list[dict[str, Any]]:
 def quote_cash_fee(case_id: str, actor: str, rupees: int) -> bool:
     if not 1 <= rupees <= 1000000:
         return False
+    rate_bps = getattr(settings, "consultation_commission_bps", 500)
+    if not 0 <= rate_bps <= 10000:
+        return False
+    timestamp = now_iso()
     with connection() as conn:
         result = conn.execute(
             """INSERT INTO events(case_id,event_type,actor,payload_json,created_at)
@@ -680,9 +779,16 @@ def quote_cash_fee(case_id: str, actor: str, rupees: int) -> bool:
                AND chat_id IS NOT NULL AND NOT EXISTS (
                    SELECT 1 FROM events WHERE case_id=cases.id AND event_type='cash_fee_quoted'
                )""",
-            (actor, json.dumps({"rupees": rupees}), now_iso(), case_id, actor),
+            (actor, json.dumps({"rupees": rupees}), timestamp, case_id, actor),
         )
-    return result.rowcount == 1
+        if result.rowcount != 1:
+            return False
+        conn.execute(
+            """INSERT INTO consultation_commissions(case_id,fee_rupees,rate_bps,payable_paise,recorded_at)
+               VALUES(?,?,?,?,?)""",
+            (case_id, rupees, rate_bps, (rupees * rate_bps + 50) // 100, timestamp),
+        )
+    return True
 
 
 def pending_cash_fees() -> list[dict[str, Any]]:
@@ -708,10 +814,11 @@ def acknowledge_case(
     timestamp = now_iso()
     with connection() as conn:
         cur = conn.execute(
-            f"""UPDATE cases SET status='acknowledged',acknowledged_by=?,next_attempt_at=NULL,updated_at=?
-                WHERE id=? AND status IN ('awaiting_human_ack','delivery_unconfirmed')
-                AND (?=0 OR {_CURRENT_REVIEWER}=?)""",
-            (actor, timestamp, case_id, assigned_only, actor),
+            f"""UPDATE cases SET status='acknowledged',acknowledged_by=:actor,next_attempt_at=NULL,updated_at=:now
+                WHERE id=:case_id AND status IN ('awaiting_human_ack','delivery_unconfirmed','sending_contact')
+                AND ((:assigned_only=0 AND NOT EXISTS
+                    (SELECT 1 FROM emergency_windows w WHERE w.case_id=cases.id)) OR {_OFFER_AVAILABLE})""",
+            {"actor": actor, "now": timestamp, "case_id": case_id, "assigned_only": assigned_only},
         )
         if cur.rowcount != 1:
             return False

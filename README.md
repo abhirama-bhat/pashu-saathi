@@ -46,11 +46,15 @@ The bot, photo worker, and reviewer API share [application configuration](app/co
 
 ## Run the source
 
+The submission candidate adds one-time case location sharing, emergency contact windows and commission calculation. Location is optional and visible only to the assigned reviewer. Emergency timing is an operational contact schedule. The initial group has five minutes, the regular group is added for a further ten minutes, and expired offers cannot be accepted. Commission is recorded separately from offline collection.
+
 1. Use Python 3.12 and install `requirements.txt` in a virtual environment.
 2. Copy `.env.example` to `.env`. Set your Telegram token, consenting reviewer roster, and OTP contact mapping. Set `OPEN_FARMER_REGISTRATION=1` for automatic private-chat farmer registration. Reviewer accounts use the reviewer flow.
 3. Start the bot and reviewer API using the commands above. For a separate Vercel deployment, set the rewrite targets in `reviewer-web/vercel.json` to your own HTTPS reviewer API gateway. The running API binds to loopback on port 8504.
 4. To enable photo analysis, run Ollama with `qwen2.5vl:3b` on loopback and set `TELEGRAM_ROLEPLAY_PHOTOS_AFTER` to a UTC ISO 8601 cutoff before starting the photo worker.
 
 The live deployment uses `ANALYZE_REGISTERED_FARMER_PHOTOS=1`. Registered farmers can submit standard photo reports for analysis after accepting the photo-processing notice. A restricted rehearsal can use `PHOTO_ANALYSIS_CHAT_IDS` with automatic photo eligibility disabled.
+
+Validate the candidate in a separate local environment with `python -m unittest discover -s tests -q`. Test transports are mocked. The candidate uses additive SQLite tables on startup.
 
 The repository contains application source, static dashboard assets, and configuration templates. Keep real credentials, account lists, case data, and model files in private runtime storage.

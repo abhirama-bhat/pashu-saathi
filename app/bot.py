@@ -10,7 +10,7 @@ from functools import wraps
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import (
     Application,
@@ -87,15 +87,14 @@ def cleanup_transient_audio_files(uploads_path: Path | None = None) -> tuple[int
 def _main_menu(report_id: str | None = None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("📝 " + ui("ಪ್ರಾಣಿ ವರದಿ ಕಳುಹಿಸಿ", "Send a report"), callback_data="menu:report")],
+            [InlineKeyboardButton(ui("ವಿನಂತಿ ಕಳುಹಿಸಿ", "Send Request"), callback_data="menu:report")],
             [InlineKeyboardButton("📋 " + ui("ವರದಿಯ ಸ್ಥಿತಿ", "Report status"),
                                   callback_data=f"case-status:{report_id}" if report_id else "menu:status")],
             [
-                InlineKeyboardButton("🐄 " + ui("ನನ್ನ ಹಿಂಡು", "My herd"), callback_data="menu:herd"),
-                InlineKeyboardButton("⏰ " + ui("ನೆನಪುಗಾರಿಕೆ", "Reminders"), callback_data="menu:reminder"),
+                InlineKeyboardButton(ui("ಹಿಂಡು ಪುಸ್ತಕ", "Herd Book"), callback_data="menu:herd"),
             ],
             [
-                InlineKeyboardButton("❓ " + ui("ಸಹಾಯ", "Help"), callback_data="menu:help"),
+                _emergency_contact_button(),
             ],
             [_language_button()],
         ]
@@ -109,6 +108,10 @@ def _home_button() -> InlineKeyboardButton:
 
 def _human_help_button() -> InlineKeyboardButton:
     return InlineKeyboardButton(ui(HUMAN_HELP_LABEL, "Get human help now"), callback_data="help:request")
+
+
+def _emergency_contact_button() -> InlineKeyboardButton:
+    return InlineKeyboardButton(ui("ತುರ್ತು ಸಂಪರ್ಕ", "Emergency Contact"), callback_data="help:request")
 
 
 def _language_button() -> InlineKeyboardButton:
@@ -125,6 +128,7 @@ def _herd_actions() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(ui("ಒಂದು ಪ್ರಾಣಿ ಸೇರಿಸಿ", "Add an animal"), callback_data="herd:add")],
             [InlineKeyboardButton(ui("ಪ್ರಾಣಿ ವರದಿ ಇತಿಹಾಸ", "Report history"), callback_data="history:open")],
             [InlineKeyboardButton(ui("ಹಿಂಡಿನ ಅಂದಾಜು ದಾಖಲಿಸಿ", "Record herd count"), callback_data="herd:count")],
+            [InlineKeyboardButton(ui("ನೆನಪುಗಾರಿಕೆಗಳು", "Reminders"), callback_data="menu:reminder")],
             [_home_button()],
         ]
     )
@@ -383,6 +387,7 @@ def _status_label(status: str) -> str:
         "routing_pending": ui("ಮಾನವ ಸಂಪರ್ಕಕ್ಕೆ ಕಳುಹಿಸಲು ಕಾಯುತ್ತಿದೆ", "Waiting for a demo contact attempt"),
         "sending_contact": ui("ಡೆಮೋ ಸಂಪರ್ಕ ಪ್ರಯತ್ನ ನಡೆಯುತ್ತಿದೆ; Telegram ಸ್ವೀಕೃತಿ ಇನ್ನೂ ತಿಳಿದಿಲ್ಲ", "A demo contact attempt is in progress. Telegram acceptance is unconfirmed."),
         "delivery_unconfirmed": ui("Telegram ಸಂದೇಶ ಸ್ವೀಕರಿಸಿದ ದೃಢೀಕರಣ ಸಿಗಲಿಲ್ಲ; ವರದಿ ತೆರೆದಿದೆ", "Telegram acceptance is unconfirmed. The report remains open."),
+        "routing_unsuccessful": ui("ಯಾರೂ ವಿನಂತಿಯನ್ನು ಸ್ವೀಕರಿಸಲಿಲ್ಲ.", "Nobody accepted this request."),
         "awaiting_human_ack": ui("Telegram ಡೆಮೋ ಸಂದೇಶವನ್ನು ಸ್ವೀಕರಿಸಿದೆ. ಸಂಪರ್ಕದ ವ್ಯಕ್ತಿಯಿಂದ ಇನ್ನೂ ದೃಢೀಕರಣ ದಾಖಲಾಗಿಲ್ಲ", "Telegram accepted the demo message. Nobody has recorded an acknowledgement yet."),
         "human_review_required": ui("ಮಾನವ ವಿಮರ್ಶೆಗೆ ಉಳಿಸಲಾಗಿದೆ", "Saved for human review"),
         "acknowledged": ui("ಸಿಮ್ಯುಲೇಟೆಡ್ ಸಂಪರ್ಕವು ಸ್ವೀಕೃತಿ ದಾಖಲಿಸಿದೆ; ಫಲಿತಾಂಶ ಬಾಕಿ ಇದೆ", "A simulated contact acknowledged. The outcome is pending."),
@@ -686,6 +691,7 @@ def _consent_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(ui("ಒಪ್ಪುವುದಿಲ್ಲ", "I decline"), callback_data="privacy:decline"),
             ],
             [_language_button()],
+            [_emergency_contact_button()],
         ]
     )
 
@@ -700,7 +706,8 @@ def _data_consent_text() -> str:
         "ಅಂಶಗಳ ಹೊರತೆಗೆಯುವಿಕೆಗೆ Lyzr ಗೆ ಕಳುಹಿಸಬಹುದು. Telegram ತನ್ನ ಚಾಟ್/ಮಾಧ್ಯಮದ ಪ್ರತಿಗಳನ್ನು "
         "ತನ್ನದೇ ನಿಯಮಗಳಂತೆ ಉಳಿಸಬಹುದು. ನಿಜವಾದ ವ್ಯಕ್ತಿ ಅಥವಾ ಪ್ರಾಣಿಯ ಮಾಹಿತಿಗೆ ಮಾಲೀಕರ ಮತ್ತು ಧ್ವನಿ "
         "ನೀಡುವವರ ಸ್ಪಷ್ಟ ಒಪ್ಪಿಗೆ ಇಲ್ಲದೆ ಬಳಸಬೇಡಿ. ಯಾವುದೇ ರೋಗನಿರ್ಣಯ, ಚಿಕಿತ್ಸೆ ಅಥವಾ ತುರ್ತು ವರ್ಗೀಕರಣ ಇಲ್ಲ.\n\n"
-        "ಒಪ್ಪದಿದ್ದರೆ ಬಾಟ್ ಬಳಕೆ ನಿಲ್ಲುತ್ತದೆ. /privacy ಮೂಲಕ ವಿವರಗಳು ಮತ್ತು ಅಳಿಸುವ ಆಯ್ಕೆಗಳನ್ನು ನೋಡಿ.",
+        "ಒಪ್ಪದಿದ್ದರೆ ಸಾಮಾನ್ಯ ವರದಿ ಪ್ರಕ್ರಿಯೆ ನಿಲ್ಲುತ್ತದೆ. ತುರ್ತು ಸಂಪರ್ಕವು ತಕ್ಷಣದ ಮಾನವ ಸಂಪರ್ಕದ ವಿನಂತಿಯನ್ನು ಮಾತ್ರ ಕಳುಹಿಸುತ್ತದೆ. "
+        "/privacy ಮೂಲಕ ವಿವರಗಳು ಮತ್ತು ಅಳಿಸುವ ಆಯ್ಕೆಗಳನ್ನು ನೋಡಿ.",
         "This is a demo prototype. It does not provide veterinary care, diagnosis, treatment, or urgency ratings. "
         "If you continue, the text, transcripts, and photos you send in this private demo chat may be stored locally. "
         "Submitted reports are shared with configured demo reviewers. "
@@ -708,7 +715,8 @@ def _data_consent_text() -> str:
         "Temporary audio is deleted after processing. New transcripts may be sent to Lyzr to extract quotes. "
         "Telegram may retain messages and media under its own policies. Use demo data, or get explicit permission from "
         "the animal owner and the speaker before sharing their information.\n\n"
-        "If you decline, the bot will stop processing your reports. See /privacy for details and deletion options.",
+        "If you decline, the bot will stop processing standard reports. See /privacy for details and deletion options. "
+        "Emergency Contact shares only a request for immediate human contact and works without standard report consent.",
     )
 
 
@@ -761,7 +769,7 @@ def _review_fee_keyboard(case_id: str) -> InlineKeyboardMarkup:
 async def _record_contact_acknowledgement(application: Application, case_id: str, contact_chat_id: int) -> bool:
     case = db.get_case(case_id)
     actor = f"simulated_team_member:{contact_chat_id}"
-    if not db.acknowledge_case(case_id, actor):
+    if not db.acknowledge_case(case_id, actor, assigned_only=True):
         return False
     if case and case.get("chat_id"):
         try:
@@ -1051,6 +1059,7 @@ async def _submit_pending_photo_report(update: Update, context: ContextTypes.DEF
         "<b>Preparing your report</b>",
     ), parse_mode="HTML", reply_markup=_main_menu(report_id=case_id))
     routing = await queue_human_review(context.application, case_id)
+    await _offer_case_location(context, update.effective_chat.id, case_id)
     if routing == "no_contacts":
         await context.bot.send_message(chat_id=update.effective_chat.id, text=render("human_contact_missing", emergency_contacts=emergency_contacts_text()))
     elif routing == "failed":
@@ -1203,6 +1212,8 @@ async def _handle_fact_confirmation(
     await _show_step(update, f"{number}\n{replies[0]}", reply_markup=_case_actions(case_id), replace=True)
     for reply in replies[1:]:
         await context.bot.send_message(chat_id=chat_id, text=reply)
+    if accepted and case["status"] == "awaiting_caretaker_confirmation":
+        await _offer_case_location(context, chat_id, case_id)
 
 
 async def _start_report_correction(
@@ -1246,7 +1257,8 @@ async def _request_human_help(
         triage_status="human_review_required",
         contact_priority="priority",
     )
-    _attach_pending_photo(context, case_id)
+    if _has_demo_data_consent():
+        _attach_pending_photo(context, case_id)
     db.log_event(
         "caretaker_requested_human_contact",
         case_id=case_id,
@@ -1258,8 +1270,10 @@ async def _request_human_help(
         },
     )
     await _show_step(update, render("help_request_recorded", case_id=case_id), reply_markup=_case_actions(case_id))
+    await _reply_step(message, emergency_contacts_text())
 
     routing = await queue_human_review(context.application, case_id)
+    await _offer_case_location(context, chat.id, case_id)
     if routing == "no_contacts":
         await _reply_step(message, render("human_contact_missing", emergency_contacts=emergency_contacts_text()))
     elif routing == "failed":
@@ -1273,6 +1287,11 @@ async def _request_human_help(
 async def _navigate(action: str, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Open one of the same screens from an inline button, speech, or text."""
     _clear_setup_state(context)
+    if action == "home":
+        chat_id = update.effective_chat.id
+        request = db.pending_case_location(chat_id)
+        if request and request["state"] == "manual":
+            db.update_case_location(request["case_id"], chat_id, "requested")
     if action == "home":
         await _show_home(update)
     elif action == "language":
@@ -1508,11 +1527,77 @@ async def voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             logger.warning("Transient voice cleanup failed: %s", type(exc).__name__)
 
 
+_LOCATION_SHARE = ("ಈಗಿನ ಸ್ಥಳ ಹಂಚಿಕೊಳ್ಳಿ", "Share current location")
+_LOCATION_TYPE = ("ಸ್ಥಳವನ್ನು ಬರೆಯಿರಿ", "Type a landmark")
+_LOCATION_SKIP = ("ಸ್ಥಳವನ್ನು ಬಿಡಿ", "Skip location")
+
+
+async def _offer_case_location(context: ContextTypes.DEFAULT_TYPE, chat_id: int, case_id: str) -> None:
+    if not db.request_case_location(case_id, chat_id):
+        return
+    keyboard = ReplyKeyboardMarkup([
+        [KeyboardButton(ui(*_LOCATION_SHARE), request_location=True)],
+        [KeyboardButton(ui(*_LOCATION_TYPE)), KeyboardButton(ui(*_LOCATION_SKIP))],
+    ], resize_keyboard=True, one_time_keyboard=True)
+    try:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=ui(
+                "ಈ ವರದಿಗಾಗಿ ಸ್ಥಳ ಹಂಚಿಕೊಳ್ಳಬಹುದು. ಅದನ್ನು ವರದಿ ಸ್ವೀಕರಿಸಿದ ಪರಿಶೀಲಕರು ಮಾತ್ರ ನೋಡಬಹುದು.",
+                "You can share your location for this report. Only the assigned reviewer can see it.",
+            ),
+            reply_markup=keyboard,
+        )
+    except TelegramError:
+        logger.warning("Could not show the optional case location prompt")
+
+
+async def _finish_case_location(update: Update, shared: bool) -> None:
+    await update.message.reply_text(
+        ui("ಸ್ಥಳ ಉಳಿಸಲಾಗಿದೆ.", "Location saved.") if shared else ui("ಸ್ಥಳವನ್ನು ಬಿಡಲಾಗಿದೆ.", "Location skipped."),
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    await _show_entry(update)
+
+
+@_with_chat_language
+async def location_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _allowed(update) or not update.message or not update.message.location:
+        return
+    chat_id = update.effective_chat.id
+    request = db.pending_case_location(chat_id)
+    location = update.message.location
+    if not request or location.live_period or not (-90 <= location.latitude <= 90 and -180 <= location.longitude <= 180):
+        await update.message.reply_text(ui("ಸ್ಥಿರ ಸ್ಥಳದ ಆಯ್ಕೆಯನ್ನು ಬಳಸಿ.", "Use the report’s location button to share a single location."))
+        return
+    if db.update_case_location(request["case_id"], chat_id, "shared",
+                               latitude=location.latitude, longitude=location.longitude):
+        await _finish_case_location(update, shared=True)
+
+
 @_with_chat_language
 async def text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.message.text:
         return
     value = update.message.text
+    if _allowed(update):
+        chat_id = update.effective_chat.id
+        request = db.pending_case_location(chat_id)
+        if request:
+            case_id = request["case_id"]
+            if value in _LOCATION_SKIP:
+                if db.update_case_location(case_id, chat_id, "skipped"):
+                    await _finish_case_location(update, shared=False)
+                return
+            if value in _LOCATION_TYPE:
+                if db.update_case_location(case_id, chat_id, "manual"):
+                    await update.message.reply_text(ui("ಊರು ಅಥವಾ ಹತ್ತಿರದ ಗುರುತನ್ನು ಬರೆಯಿರಿ.", "Type a village or nearby landmark."))
+                return
+            if (request["state"] == "manual" and classify_voice_query(value)[0] != "home"
+                    and value.strip() and len(value.strip()) <= 160):
+                if db.update_case_location(case_id, chat_id, "shared", landmark=value.strip()):
+                    await _finish_case_location(update, shared=True)
+                return
     pending = context.user_data.get("cash_fee_prompt")
     if pending and _is_escalation_actor(update):
         reply = update.message.reply_to_message
@@ -1666,6 +1751,11 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 ui("ಒಪ್ಪಿಗೆ ನೀಡಿಲ್ಲ. ವರದಿ, ಧ್ವನಿ ಅಥವಾ ಫೋಟೋ ಸಂಸ್ಕರಣೆ ನಡೆಯುವುದಿಲ್ಲ. ವಿವರಗಳಿಗೆ /privacy ಬಳಸಿ.", "You declined consent. The bot won't process reports, voice notes, or photos. See /privacy for details.")
             )
         return
+    if data == "help:request":
+        await query.answer()
+        _clear_setup_state(context)
+        await _request_human_help(update, context, ui(HUMAN_HELP_LABEL, "Get human help now"), "telegram_button_help_request")
+        return
     if not _has_demo_data_consent():
         await query.answer(ui("ಮೊದಲು /start ನಲ್ಲಿ ಡೇಟಾ-ಬಳಕೆಯ ಒಪ್ಪಿಗೆ ನೀಡಿ.", "Use /start to review and accept the demo data notice."), show_alert=True)
         return
@@ -1673,11 +1763,6 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if data in MENU_CALLBACKS:
         await _navigate(MENU_CALLBACKS[data], update, context)
         return
-    if data == "help:request":
-        _clear_setup_state(context)
-        await _request_human_help(update, context, ui(HUMAN_HELP_LABEL, "Get human help now"), "telegram_button_help_request")
-        return
-
     if data.startswith("voice-uncertain:"):
         parts = data.split(":")
         transcript = context.user_data.get("pending_uncertain_voice_transcript")
@@ -1961,6 +2046,7 @@ def build_application() -> Application:
     application.add_handler(CallbackQueryHandler(_manage_prompts(callback)))
     application.add_handler(MessageHandler(filters.VOICE, _manage_prompts(voice_message)))
     application.add_handler(MessageHandler(filters.PHOTO, _manage_prompts(photo_message)))
+    application.add_handler(MessageHandler(filters.LOCATION & ~filters.UpdateType.EDITED_MESSAGE, _manage_prompts(location_message)))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, _manage_prompts(text_message)))
     application.add_error_handler(_reply_after_update_error)
     return application

@@ -32,6 +32,10 @@ class Settings:
     open_farmer_registration: bool = os.getenv("OPEN_FARMER_REGISTRATION", "").strip() == "1"
     escalation_chat_ids: tuple[int, ...] = _ids("ESCALATION_CHAT_IDS")
     urgent_escalation_chat_ids: tuple[int, ...] = _ids("URGENT_ESCALATION_CHAT_IDS")
+    emergency_windows_enabled: bool = os.getenv("EMERGENCY_WINDOWS_ENABLED", "1") == "1"
+    emergency_vip_seconds: int = max(1, int(os.getenv("EMERGENCY_VIP_SECONDS", "300")))
+    emergency_regular_seconds: int = max(1, int(os.getenv("EMERGENCY_REGULAR_SECONDS", "600")))
+    consultation_commission_bps: int = int(os.getenv("CONSULTATION_COMMISSION_BPS", "500"))
     lyzr_api_key: str = os.getenv("LYZR_API_KEY", "").strip()
     lyzr_agent_id: str = os.getenv("LYZR_AGENT_ID", "").strip()
     lyzr_user_id: str = os.getenv("LYZR_USER_ID", "pashu-saathi-demo").strip()

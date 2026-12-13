@@ -107,11 +107,12 @@ class ReviewerHandler(BaseHTTPRequestHandler):
             return self.reply(401, {"error": "Check your contact and access key."})
         if self.path != "/api/reviewer":
             return self.reply(404, {})
-        fields = ("id", "animal_name", "animal_id", "status", "next_attempt_at",
+        fields = ("id", "animal_name", "animal_id", "status", "contact_priority", "next_attempt_at",
                   "updated_at", "outcome", "cash_fee")
         cases = [
             {**{key: case[key] for key in fields},
              "observation": case["transcript"] or case["source_text"],
+             "location": db.reviewer_case_location(case["id"], actor) if case["acknowledged_by"] == actor else None,
              "photo_count": len(db.case_attachments(case["id"])),
              "photo_analysis": [
                  {"status": "unavailable" if result["status"] == "pending" else result["status"],

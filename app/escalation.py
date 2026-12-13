@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -91,6 +92,8 @@ async def send_attempt(application: Any, case_id: str) -> str:
     if not case or case["status"] not in {"routing_pending", "delivery_unconfirmed", "awaiting_human_ack"}:
         return "not_pending"
     targets, route, priority_contact_count = _targets_for_case(case)
+    if route == "priority" and getattr(settings, "emergency_windows_enabled", False):
+        return await _send_emergency_window(application, case, targets, priority_contact_count)
     if not targets:
         db.update_case(case_id, status="human_review_required", next_attempt_at=None)
         db.log_event("escalation_contacts_not_configured", case_id=case_id, actor="scheduler")
@@ -123,11 +126,13 @@ async def send_attempt(application: Any, case_id: str) -> str:
             event["event_type"] == "escalation_summary_sent"
             for event in db.events_for_case(case_id)
         )
-        db.update_case(
+        if not db.update_case(
             case_id,
+            expected_status=case["status"],
             status="awaiting_human_ack" if already_delivered else "delivery_unconfirmed",
             next_attempt_at=None,
-        )
+        ):
+            return "not_pending"
         await _finish_exhausted_attempts(application, case_id, already_delivered)
         return "exhausted"
 
@@ -238,6 +243,7 @@ async def send_attempt(application: Any, case_id: str) -> str:
     status = "awaiting_human_ack" if already_delivered else "delivery_unconfirmed"
     db.update_case(
         case_id,
+        expected_status="sending_contact",
         status=status,
         attempt_count=attempt_count,
         # Even the final recipient gets a complete acknowledgement window after
@@ -271,6 +277,66 @@ async def send_attempt(application: Any, case_id: str) -> str:
     if exhausted:
         return "awaiting_final_ack_window"
     return result
+
+
+async def _send_emergency_window(application: Any, case: dict, targets: tuple[int, ...], vip_count: int) -> str:
+    case_id = case["id"]
+    now = datetime.fromisoformat(db.now_iso())
+    backup = now + timedelta(seconds=settings.emergency_vip_seconds)
+    expiry = backup + timedelta(seconds=settings.emergency_regular_seconds)
+    window = db.emergency_window(case_id, backup.isoformat(), expiry.isoformat())
+    events = db.events_for_case(case_id)
+    delivered = {
+        event["payload"].get("reviewer_actor")
+        for event in events if event["event_type"] == "escalation_summary_sent"
+    }
+    if now >= datetime.fromisoformat(window["expires_at"]):
+        if db.update_case(case_id, expected_status=case["status"], status="routing_unsuccessful", next_attempt_at=None):
+            await _finish_exhausted_attempts(application, case_id, bool(delivered))
+            return "exhausted"
+        return "not_pending"
+    if db.claim_escalation_attempt(case_id, case["status"], case["attempt_count"]) is None:
+        return "already_in_flight"
+
+    backup_phase = now >= datetime.fromisoformat(window["backup_at"])
+    recipients = targets[vip_count:] if backup_phase else targets[:vip_count]
+    stage = "backup_contact" if backup_phase else "priority_contact"
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(
+        "Acknowledge receipt / ಸ್ವೀಕೃತಿ ದಾಖಲಿಸಿ", callback_data=f"contact_ack:{case_id}",
+    )]])
+
+    async def offer(contact: int) -> bool:
+        actor = f"simulated_team_member:{contact}"
+        if actor in delivered:
+            return False
+        try:
+            await application.bot.send_message(chat_id=contact, text=_summary(case), reply_markup=markup)
+        except Exception as exc:
+            db.log_event("escalation_summary_failed", case_id=case_id, actor="telegram",
+                         payload={"contact_stage": stage, "error_type": type(exc).__name__, "simulated": True})
+            return False
+        db.log_event("escalation_summary_sent", case_id=case_id, actor="telegram",
+                     payload={"reviewer_actor": actor, "contact_stage": stage, "simulated": True})
+        for attachment in db.case_attachments(case_id):
+            if attachment["media_type"] != "image":
+                continue
+            try:
+                with open(attachment["path"], "rb") as image:
+                    await application.bot.send_photo(
+                        chat_id=contact, photo=image,
+                        caption=f"Simulated contact · Not veterinary review\nPhoto for report {case_id}",
+                    )
+            except Exception as exc:
+                db.log_event("escalation_photo_send_failed", case_id=case_id, actor="telegram",
+                             payload={"error_type": type(exc).__name__, "simulated": True})
+        return True
+
+    results = await asyncio.gather(*(offer(contact) for contact in recipients))
+    sent = any(results)
+    db.update_case(case_id, expected_status="sending_contact",
+                   status="awaiting_human_ack" if sent or delivered else "delivery_unconfirmed",
+                   next_attempt_at=window["expires_at"] if backup_phase else window["backup_at"])
+    return "sent" if sent else "pending"
 
 
 def _roleplay_photo_report(case: dict, assessment: dict) -> str:
@@ -347,13 +413,19 @@ async def queue_human_review(application: Any, case_id: str, triage_status: str 
         else triage_status
     )
     contact_priority = "priority" if case.get("contact_priority") == "priority" or approved_urgent else "standard"
-    db.update_case(
+    if case["status"] in {"acknowledged", "closed", "sending_contact", "awaiting_human_ack", "delivery_unconfirmed", "routing_unsuccessful"}:
+        return "already_routed"
+    if case["status"] == "routing_pending":
+        return await send_attempt(application, case_id)
+    if not db.update_case(
         case_id,
+        expected_status=case["status"],
         status="routing_pending",
         triage_status=effective_triage_status,
         contact_priority=contact_priority,
         next_attempt_at=None,
-    )
+    ):
+        return "already_routed"
     db.log_event(
         "human_review_routing_started",
         case_id=case_id,

@@ -42,7 +42,8 @@ async function load() {
   render();
   const openCase = cases.find(row => row.id === openCaseId);
   const photoPanel = byId('photo-analysis');
-  if (openCase && previous && (openCase.status !== previous.status || openCase.cash_fee !== previous.cash_fee)) {
+  if (openCase && previous && (openCase.status !== previous.status || openCase.cash_fee !== previous.cash_fee
+      || JSON.stringify(openCase.location) !== JSON.stringify(previous.location))) {
     selectView(openCase.status === 'closed' ? 'history' : 'open', openCase);
   } else if (openCase && photoPanel) {
     renderPhotoAnalysis(photoPanel, openCase);
@@ -108,6 +109,24 @@ function openReport(row) {
   const observationText = row.observation || (row.photo_count ? t('Photo-only report.') : t('No caretaker description added.'));
   observation.append(element('h3', t('Caretaker observation')), element('p', observationText));
   details.replaceChildren(meta, title, statusBadge(row.status), observation, photoPanel, status);
+  if (row.contact_priority === 'priority') {
+    const priority = element('p', t('Emergency contact requested'));
+    priority.className = 'priority-request';
+    details.insertBefore(priority, observation);
+  }
+  if (row.location) {
+    const location = element('section', '');
+    location.append(element('h3', t('Case location')));
+    if (row.location.landmark) location.append(element('p', row.location.landmark));
+    if (Number.isFinite(row.location.latitude) && Number.isFinite(row.location.longitude)) {
+      const map = element('a', t('Open map'));
+      map.href = 'https://www.openstreetmap.org/?mlat=' + row.location.latitude + '&mlon=' + row.location.longitude;
+      map.target = '_blank';
+      map.rel = 'noopener noreferrer';
+      location.append(map);
+    }
+    details.append(location);
+  }
   if (row.cash_fee != null) {
     const fee = element('div', '');
     fee.className = 'fee-strip';
@@ -115,7 +134,7 @@ function openReport(row) {
     details.append(fee);
   }
   if (row.outcome) details.append(element('p', t('Outcome') + ' · ' + t(row.outcome.replace('_', ' '))));
-  if (row.status === 'awaiting_human_ack' || row.status === 'delivery_unconfirmed') {
+  if (['awaiting_human_ack', 'delivery_unconfirmed', 'sending_contact'].includes(row.status)) {
     const button = element('button', t('Acknowledge receipt'));
     button.onclick = () => act('/ack', {id: row.id}, button, status);
     details.append(button);
@@ -187,7 +206,8 @@ function render() {
   const filter = history ? 'all' : byId('queue-filter').value;
   const matching = cases.filter(row => (row.status === 'closed') === history &&
     (filter === 'all' || (filter === 'acknowledged') === (row.status === 'acknowledged')) &&
-    [row.animal_name, row.animal_id, row.id].some(value => String(value ?? '').toLowerCase().includes(search)));
+    [row.animal_name, row.animal_id, row.id].some(value => String(value ?? '').toLowerCase().includes(search)))
+    .sort((left, right) => Number(right.contact_priority === 'priority') - Number(left.contact_priority === 'priority'));
   const list = byId('cases');
   list.replaceChildren();
   for (const row of matching) {
@@ -197,6 +217,11 @@ function render() {
     button.setAttribute('aria-pressed', String(row.id === openCaseId));
     button.append(element('strong', row.animal_name || t('Unregistered animal')),
       statusBadge(row.status), element('span', row.id));
+    if (row.contact_priority === 'priority') {
+      const priority = element('span', t('Emergency contact requested'));
+      priority.className = 'priority-request';
+      button.append(priority);
+    }
     if (row.next_attempt_at) {
       const due = new Date(row.next_attempt_at).toLocaleString(document.documentElement.lang === 'kn' ? 'kn-IN' : 'en-IN', {timeZone: 'Asia/Kolkata'});
       button.append(element('span', t('Next routing check') + ' · ' + due + ' IST'));

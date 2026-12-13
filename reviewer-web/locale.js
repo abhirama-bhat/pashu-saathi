@@ -1,4 +1,7 @@
 const kannada = {
+  'Emergency contact requested': 'ತುರ್ತು ಸಂಪರ್ಕ ವಿನಂತಿಸಲಾಗಿದೆ',
+  'Case location': 'ವರದಿಯ ಸ್ಥಳ',
+  'Open map': 'ನಕ್ಷೆ ತೆರೆಯಿರಿ',
   'Every animal.': 'ಪ್ರತಿ ಪ್ರಾಣಿ.',
   'Every voice.': 'ಪ್ರತಿ ಧ್ವನಿ.',
   'Every life.': 'ಪ್ರತಿ ಜೀವ.',
