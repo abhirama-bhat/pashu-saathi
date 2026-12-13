@@ -74,11 +74,25 @@ class DatabaseWorkflowTests(unittest.TestCase):
         self.assertTrue(db.delete_case_content(case_id, 101)[0])
         self.assertIsNone(db.reviewer_case_location(case_id, assigned))
 
+    def test_farmer_contact_requires_assignment_and_current_consent(self) -> None:
+        household = db.telegram_household(101)
+        db.set_data_processing_consent(household, True, "test")
+        db.set_farmer_profile_field(101, household, "name", "Synthetic Farmer")
+        db.set_farmer_profile_field(101, household, "phone", "2025550147")
+        case = db.create_case(chat_id=101, animal_id=None, source="telegram_photo", status="awaiting_human_ack")
+        actor = "simulated_team_member:301"
+        self.assertIsNone(db.assigned_farmer_contact(case, actor))
+        self.assertTrue(db.acknowledge_case(case, actor))
+        self.assertIsNone(db.assigned_farmer_contact(case, "simulated_team_member:302"))
+        self.assertEqual(db.assigned_farmer_contact(case, actor)["phone"], "2025550147")
+        db.set_data_processing_consent(household, False, "test")
+        self.assertIsNone(db.assigned_farmer_contact(case, actor))
+
     def test_cooperative_counts_only_opted_in_completions_with_associated_reviewers(self) -> None:
         for farmer, reviewer, opted_in in ((101, 301, True), (102, 301, False), (103, 302, True)):
             household = db.telegram_household(farmer)
-            with db.connection() as conn:
-                conn.execute("UPDATE households SET cooperative_consent=? WHERE id=?", (opted_in, household))
+            db.set_data_processing_consent(household, True, "test")
+            db.set_cooperative_sharing(household, opted_in)
             animal = db.create_animal(household, "Synthetic cow")
             case = db.create_case(chat_id=farmer, animal_id=animal, source="telegram_photo", status="awaiting_human_ack")
             actor = f"simulated_team_member:{reviewer}"

@@ -57,6 +57,13 @@ def init_db() -> None:
                 chat_id INTEGER PRIMARY KEY,
                 household_id INTEGER NOT NULL UNIQUE REFERENCES households(id)
             );
+            CREATE TABLE IF NOT EXISTS farmer_profiles (
+                chat_id INTEGER PRIMARY KEY,
+                household_id INTEGER NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+                name TEXT,
+                phone TEXT,
+                locality TEXT
+            );
             CREATE TABLE IF NOT EXISTS animals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 household_id INTEGER NOT NULL REFERENCES households(id),
@@ -246,6 +253,45 @@ def telegram_household(chat_id: int) -> int:
         household_id = int(household.lastrowid)
         conn.execute("INSERT INTO telegram_households VALUES(?,?)", (chat_id, household_id))
         return household_id
+
+
+def farmer_profile(chat_id: int) -> dict[str, Any]:
+    with connection() as conn:
+        row = conn.execute("SELECT name,phone,locality FROM farmer_profiles WHERE chat_id=?", (chat_id,)).fetchone()
+    return dict(row) if row else {}
+
+
+def set_farmer_profile_field(chat_id: int, household_id: int, field: str, value: str | None) -> None:
+    if field not in {"name", "phone", "locality"}:
+        raise ValueError("Unknown farmer profile field")
+    with connection() as conn:
+        conn.execute(
+            f"""INSERT INTO farmer_profiles(chat_id,household_id,{field}) VALUES(?,?,?)
+                ON CONFLICT(chat_id) DO UPDATE SET {field}=excluded.{field}
+                WHERE farmer_profiles.household_id=excluded.household_id""",
+            (chat_id, household_id, value),
+        )
+
+
+def assigned_farmer_contact(case_id: str, actor: str) -> dict[str, Any] | None:
+    with connection() as conn:
+        row = conn.execute(
+            """SELECT p.name,p.phone FROM cases c JOIN farmer_profiles p ON p.chat_id=c.chat_id
+               JOIN households h ON h.id=p.household_id WHERE c.id=? AND c.acknowledged_by=?
+               AND h.data_processing_consent=1 AND p.name IS NOT NULL AND p.phone IS NOT NULL""",
+            (case_id, actor),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_farmer_profile(chat_id: int) -> None:
+    with connection() as conn:
+        conn.execute("DELETE FROM farmer_profiles WHERE chat_id=?", (chat_id,))
+
+
+def set_cooperative_sharing(household_id: int, enabled: bool) -> None:
+    with connection() as conn:
+        conn.execute("UPDATE households SET cooperative_consent=? WHERE id=?", (enabled, household_id))
 
 
 def list_households() -> list[dict[str, Any]]:
@@ -729,6 +775,7 @@ def cooperative_dashboard_metrics(reviewer_chat_ids: tuple[int, ...]) -> dict[st
             f"""SELECT COUNT(*) FROM cases c JOIN animals a ON a.id=c.animal_id
                 JOIN households h ON h.id=a.household_id
                 WHERE c.status='closed' AND c.outcome='completed' AND h.cooperative_consent=1
+                AND h.data_processing_consent=1
                 AND c.acknowledged_by IN ({placeholders})""", actors,
         ).fetchone()[0]
     return {"reviewers": len(actors), "closed_cases": count}

@@ -1,4 +1,5 @@
 const kannada = {
+  'Farmer contact': 'ರೈತರ ಸಂಪರ್ಕ',
   'Administrator dashboard': 'ನಿರ್ವಾಹಕರ ಪುಟ',
   'Cooperative dashboard': 'ಸಹಕಾರ ಸಂಘದ ಪುಟ',
   'Farmer registrations': 'ನೋಂದಾಯಿತ ರೈತರು',

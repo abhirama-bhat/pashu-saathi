@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import unicodedata
 import uuid
 from contextvars import ContextVar
@@ -129,6 +130,7 @@ def _herd_actions() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(ui("ಪ್ರಾಣಿ ವರದಿ ಇತಿಹಾಸ", "Report history"), callback_data="history:open")],
             [InlineKeyboardButton(ui("ಹಿಂಡಿನ ಅಂದಾಜು ದಾಖಲಿಸಿ", "Record herd count"), callback_data="herd:count")],
             [InlineKeyboardButton(ui("ನೆನಪುಗಾರಿಕೆಗಳು", "Reminders"), callback_data="menu:reminder")],
+            [InlineKeyboardButton(ui("ಸಹಕಾರ ಹಂಚಿಕೆ", "Cooperative sharing"), callback_data="cooperative:settings")],
             [_home_button()],
         ]
     )
@@ -720,9 +722,38 @@ def _data_consent_text() -> str:
     )
 
 
+def _next_farmer_field(chat_id: int) -> str | None:
+    if not getattr(settings, "farmer_profiles_enabled", False):
+        return None
+    profile = db.farmer_profile(chat_id)
+    return next((field for field in ("name", "phone", "locality") if profile.get(field) is None), None)
+
+
+async def _show_farmer_profile_prompt(update: Update, field: str) -> None:
+    prompts = {
+        "name": ui("ನಿಮ್ಮ ಹೆಸರು ಬರೆಯಿರಿ.", "Enter your name."),
+        "phone": ui(
+            "ನಿಮ್ಮ ಸಂಪರ್ಕ ಸಂಖ್ಯೆ ಬರೆಯಿರಿ. ವರದಿ ಸ್ವೀಕರಿಸಿದ ಪರಿಶೀಲಕರಿಗೆ ಮಾತ್ರ ಅದು ಕಾಣುತ್ತದೆ.",
+            "Enter your contact number. Only the assigned reviewer can see it.",
+        ),
+        "locality": ui(
+            "ಲಸಿಕೆ ಪ್ರಕಟಣೆಗಳಿಗಾಗಿ ನಿಮ್ಮ ಊರು ಅಥವಾ ಪ್ರದೇಶದ ಹೆಸರು ಬರೆಯಿರಿ. ಇದನ್ನು ಬಿಡಬಹುದು.",
+            "Enter your village or area for vaccination announcements. You can skip this.",
+        ),
+    }
+    buttons = [[_emergency_contact_button()], [_language_button()]]
+    if field == "locality":
+        buttons.insert(0, [InlineKeyboardButton(ui("ಬಿಡಿ", "Skip"), callback_data="profile:skip-locality")])
+    await _show_step(update, prompts[field], reply_markup=InlineKeyboardMarkup(buttons))
+
+
 async def _show_entry(update: Update) -> None:
     if _has_demo_data_consent():
-        await _show_home(update)
+        field = _next_farmer_field(update.effective_chat.id)
+        if field:
+            await _show_farmer_profile_prompt(update, field)
+        else:
+            await _show_home(update)
     else:
         await _show_step(update, _data_consent_text(), reply_markup=_consent_keyboard())
 
@@ -843,15 +874,32 @@ async def privacy_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             "/consent off — ಮುಂದಿನ ಬಳಕೆಯ ಒಪ್ಪಿಗೆ ಹಿಂಪಡೆಯಿರಿ.\n"
             "/deletecase CASE_ID — ಸ್ಥಳೀಯ ವರದಿ ಪಠ್ಯ, ಪ್ರತಿಲಿಪಿ, ಹೊರತೆಗೆದ ಅಂಶಗಳು ಮತ್ತು case photo ಅಳಿಸಿ; ಸ್ಥಿತಿ/audit ಉಳಿಯುತ್ತದೆ.\n"
             "/deletephotos — ಸ್ಥಳೀಯ herd reference ಫೋಟೋಗಳನ್ನು ಅಳಿಸಿ.\n"
+            "/deleteprofile — ಹೆಸರು, ಸಂಪರ್ಕ ಸಂಖ್ಯೆ ಮತ್ತು ಪ್ರದೇಶವನ್ನು ಅಳಿಸಿ.\n"
             "ಆಡಿಯೋ ಸಂಸ್ಕರಣೆಯ ನಂತರ ಉಳಿಯುವುದಿಲ್ಲ; ಅನುಮಾನಾಸ್ಪದ ಉಳಿದ audio files ಅನ್ನು operator ಪರಿಶೀಲಿಸಬೇಕು.",
             "Privacy: audio files are temporary and are deleted after processing. Reports, transcripts, extracted quotes, "
             "animal profiles and photos may stay on the demo machine. New transcripts may be shared with Lyzr. "
             "This prototype has no confirmed retention period for Lyzr. The bot can't take back Telegram messages or copies already sent to contacts.\n\n"
             "/consent off — withdraw permission for future processing.\n"
             "/deletecase CASE_ID — delete the local report text, transcript, quotes and report photos. Status and audit history stay.\n"
-            "/deletephotos — delete local reference photos for the herd.",
+            "/deletephotos — delete local reference photos for the herd.\n"
+            "/deleteprofile — remove your saved name, phone number and service area.",
         )
     )
+
+
+@_with_chat_language
+async def delete_farmer_profile_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if _allowed(update) and update.message:
+        db.delete_farmer_profile(update.effective_chat.id)
+        await _reply_step(update.message, ui("ನಿಮ್ಮ ಸಂಪರ್ಕ ವಿವರಗಳನ್ನು ಅಳಿಸಲಾಗಿದೆ.", "Your farmer contact details were removed."))
+
+
+@_with_chat_language
+async def locality_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _require_demo_consent(update) or not getattr(settings, "farmer_profiles_enabled", False):
+        return
+    db.set_farmer_profile_field(update.effective_chat.id, _farmer_household(), "locality", None)
+    await _show_entry(update)
 
 
 @_with_chat_language
@@ -1009,6 +1057,10 @@ async def _save_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Pat
 @_with_chat_language
 async def photo_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not await _require_demo_consent(update):
+        return
+    field = _next_farmer_field(update.effective_chat.id)
+    if field:
+        await _show_farmer_profile_prompt(update, field)
         return
     if update.message.photo[-1].file_size and update.message.photo[-1].file_size > MAX_TELEGRAM_FILE_BYTES:
         await _reply_step(update.message, ui("ಈ ಫೋಟೋ 20 MB ಮಿತಿಗಿಂತ ದೊಡ್ಡದಾಗಿದೆ. ಚಿಕ್ಕ ಫೋಟೋ ಕಳುಹಿಸಿ.", "This photo is over 20 MB. Please send a smaller photo."))
@@ -1301,7 +1353,11 @@ async def _navigate(action: str, update: Update, context: ContextTypes.DEFAULT_T
     elif action == "herd":
         await _send_herd_summary(update)
     elif action == "report":
-        await _start_report_flow(update, context)
+        field = _next_farmer_field(update.effective_chat.id)
+        if field:
+            await _show_farmer_profile_prompt(update, field)
+        else:
+            await _start_report_flow(update, context)
     elif action == "reminders":
         await _show_reminder_menu(update)
     elif action == "reminder":
@@ -1474,6 +1530,10 @@ async def voice_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
         if await _handle_spoken_or_typed_choice(update, context, transcript, intent, voice=True):
             return
+        field = _next_farmer_field(update.effective_chat.id)
+        if field:
+            await _show_farmer_profile_prompt(update, field)
+            return
         if unclear_navigation:
             await _retry_with_choices(update, context, ui("ನಿಮಗೆ ಬೇಕಾದ ಆಯ್ಕೆಯನ್ನು ಒತ್ತಿ ಅಥವಾ ಅದರ ಹೆಸರನ್ನು ಮತ್ತೊಮ್ಮೆ ಹೇಳಿ.", "Tap the option you want or say its name again."))
             return
@@ -1613,6 +1673,20 @@ async def text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
     if not await _require_demo_consent(update):
         return
+    field = _next_farmer_field(update.effective_chat.id)
+    if field and intent != "request_help":
+        cleaned = " ".join(value.split())
+        if field == "phone":
+            cleaned = re.sub(r"[\s().-]", "", cleaned)
+            if not re.fullmatch(r"\+?[0-9]{8,15}", cleaned):
+                await _show_farmer_profile_prompt(update, field)
+                return
+        elif not cleaned or len(cleaned) > 80:
+            await _show_farmer_profile_prompt(update, field)
+            return
+        db.set_farmer_profile_field(update.effective_chat.id, _farmer_household(), field, cleaned)
+        await _show_entry(update)
+        return
     if await _handle_spoken_or_typed_choice(update, context, value, intent, voice=False):
         return
     if unclear_navigation:
@@ -1742,10 +1816,7 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         db.set_data_processing_consent(_farmer_household(), accepted, DATA_CONSENT_VERSION)
         await query.answer()
         if accepted:
-            await _edit_step(query,
-                ui("ಡೆಮೋ ಡೇಟಾ ಬಳಕೆಯ ಒಪ್ಪಿಗೆ ದಾಖಲಿಸಲಾಗಿದೆ. ವರದಿಯ ಸಾರಾಂಶವನ್ನು ದೃಢೀಕರಿಸುವವರೆಗೆ ಸಂಪರ್ಕ ಪ್ರಯತ್ನ ನಡೆಯುವುದಿಲ್ಲ.", "Your demo data consent was recorded. A report goes to contacts only after you confirm it."),
-                reply_markup=_main_menu(),
-            )
+            await _show_entry(update)
         else:
             await _edit_step(query,
                 ui("ಒಪ್ಪಿಗೆ ನೀಡಿಲ್ಲ. ವರದಿ, ಧ್ವನಿ ಅಥವಾ ಫೋಟೋ ಸಂಸ್ಕರಣೆ ನಡೆಯುವುದಿಲ್ಲ. ವಿವರಗಳಿಗೆ /privacy ಬಳಸಿ.", "You declined consent. The bot won't process reports, voice notes, or photos. See /privacy for details.")
@@ -1760,6 +1831,26 @@ async def callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.answer(ui("ಮೊದಲು /start ನಲ್ಲಿ ಡೇಟಾ-ಬಳಕೆಯ ಒಪ್ಪಿಗೆ ನೀಡಿ.", "Use /start to review and accept the demo data notice."), show_alert=True)
         return
     await query.answer()
+    if data == "profile:skip-locality":
+        if _next_farmer_field(update.effective_chat.id) == "locality":
+            db.set_farmer_profile_field(update.effective_chat.id, _farmer_household(), "locality", "")
+        await _show_entry(update)
+        return
+    if data == "cooperative:settings":
+        await _show_step(update, ui(
+            "ಸಹಕಾರ ಸಂಘವು ಪೂರ್ಣಗೊಂಡ ಸಮಾಲೋಚನೆಗಳ ಒಟ್ಟು ಸಂಖ್ಯೆಯನ್ನು ಮಾತ್ರ ನೋಡಬಹುದು.",
+            "Allow the cooperative to count completed consultations in its totals? Report and contact details stay private.",
+        ), reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton(ui("ಅನುಮತಿಸಿ", "Allow"), callback_data="cooperative:on"),
+             InlineKeyboardButton(ui("ಹಂಚಬೇಡಿ", "Do not share"), callback_data="cooperative:off")],
+            [_home_button()],
+        ]))
+        return
+    if data in {"cooperative:on", "cooperative:off"}:
+        db.set_cooperative_sharing(_farmer_household(), data == "cooperative:on")
+        await _show_step(update, ui("ಹಂಚಿಕೆ ಆಯ್ಕೆ ಉಳಿಸಲಾಗಿದೆ.", "Cooperative sharing preference saved."),
+                         reply_markup=_herd_actions())
+        return
     if data in MENU_CALLBACKS:
         await _navigate(MENU_CALLBACKS[data], update, context)
         return
@@ -2030,6 +2121,8 @@ def build_application() -> Application:
     application.add_handler(CommandHandler("help", _manage_prompts(help_command)))
     application.add_handler(CommandHandler("status", _manage_prompts(case_status)))
     application.add_handler(CommandHandler("privacy", _manage_prompts(privacy_command)))
+    application.add_handler(CommandHandler("deleteprofile", _manage_prompts(delete_farmer_profile_command)))
+    application.add_handler(CommandHandler("locality", _manage_prompts(locality_command)))
     application.add_handler(CommandHandler("consent", _manage_prompts(consent_command)))
     application.add_handler(CommandHandler("deletecase", _manage_prompts(delete_case_content_command)))
     application.add_handler(CommandHandler("deletephotos", _manage_prompts(delete_reference_photos_command)))

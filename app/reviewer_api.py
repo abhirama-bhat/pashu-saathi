@@ -135,6 +135,7 @@ class ReviewerHandler(BaseHTTPRequestHandler):
             {**{key: case[key] for key in fields},
              "observation": case["transcript"] or case["source_text"],
              "location": db.reviewer_case_location(case["id"], actor) if case["acknowledged_by"] == actor else None,
+             "farmer_contact": db.assigned_farmer_contact(case["id"], actor) if case["acknowledged_by"] == actor else None,
              "photo_count": len(db.case_attachments(case["id"])),
              "photo_analysis": [
                  {"status": "unavailable" if result["status"] == "pending" else result["status"],

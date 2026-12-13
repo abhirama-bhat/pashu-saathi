@@ -56,7 +56,8 @@ async function load() {
   const openCase = cases.find(row => row.id === openCaseId);
   const photoPanel = byId('photo-analysis');
   if (openCase && previous && (openCase.status !== previous.status || openCase.cash_fee !== previous.cash_fee
-      || JSON.stringify(openCase.location) !== JSON.stringify(previous.location))) {
+      || JSON.stringify(openCase.location) !== JSON.stringify(previous.location)
+      || JSON.stringify(openCase.farmer_contact) !== JSON.stringify(previous.farmer_contact))) {
     selectView(openCase.status === 'closed' ? 'history' : 'open', openCase);
   } else if (openCase && photoPanel) {
     renderPhotoAnalysis(photoPanel, openCase);
@@ -154,6 +155,17 @@ function openReport(row) {
       location.append(map);
     }
     details.append(location);
+  }
+  if (row.farmer_contact) {
+    const contact = element('section', '');
+    const phone = row.farmer_contact.phone;
+    contact.append(element('h3', t('Farmer contact')), element('p', row.farmer_contact.name));
+    if (/^\+?[0-9]{8,15}$/.test(phone)) {
+      const call = element('a', phone);
+      call.href = 'tel:' + phone;
+      contact.append(call);
+    }
+    details.append(contact);
   }
   if (row.cash_fee != null) {
     const fee = element('div', '');

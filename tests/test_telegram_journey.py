@@ -140,6 +140,24 @@ class TelegramJourneyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("privacy:accept", self.buttons(reply).values())
         self.extract.assert_not_called()
 
+    async def test_farmer_profile_resumes_and_standard_menu_opens_after_onboarding(self) -> None:
+        bot.settings.farmer_profiles_enabled = True
+        db.set_chat_language(self.chat.id, "en")
+        reply = await self.type_text("Hi")
+        self.assertIn("Enter your name", reply.args[0])
+        self.assertIn("help:request", self.buttons(reply).values())
+        await self.type_text("Synthetic Farmer")
+        reply = await self.type_text("invalid phone")
+        self.assertIn("Enter your contact number", reply.args[0])
+        await self.type_text("2025550147")
+        self.context.user_data = {}
+        reply = await self.type_text("Hi")
+        self.assertIn("village or area", reply.args[0])
+        await self.type_text("Synthetic Area")
+        reply = await self.type_text("Hi")
+        self.assertIn("menu:report", self.buttons(reply).values())
+        self.assertEqual(db.farmer_profile(self.chat.id)["locality"], "Synthetic Area")
+
     async def test_emergency_contact_from_consent_screen_does_not_require_an_animal(self) -> None:
         db.set_data_processing_consent(self.household, False, bot.DATA_CONSENT_VERSION)
         entry = await self.type_text("Hi")

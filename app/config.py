@@ -30,6 +30,7 @@ class Settings:
     photo_analysis_chat_ids: tuple[int, ...] = _ids("PHOTO_ANALYSIS_CHAT_IDS") or allowed_chat_ids
     analyze_registered_farmer_photos: bool = os.getenv("ANALYZE_REGISTERED_FARMER_PHOTOS", "").strip() == "1"
     open_farmer_registration: bool = os.getenv("OPEN_FARMER_REGISTRATION", "").strip() == "1"
+    farmer_profiles_enabled: bool = os.getenv("FARMER_PROFILES_ENABLED", "1") == "1"
     escalation_chat_ids: tuple[int, ...] = _ids("ESCALATION_CHAT_IDS")
     urgent_escalation_chat_ids: tuple[int, ...] = _ids("URGENT_ESCALATION_CHAT_IDS")
     emergency_windows_enabled: bool = os.getenv("EMERGENCY_WINDOWS_ENABLED", "1") == "1"

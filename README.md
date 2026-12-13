@@ -61,4 +61,6 @@ The candidate broadcasts ordinary cases to the regular reviewer roster by defaul
 
 The candidate also uses the same sign-in URL for the reviewer, administrator and cooperative views. Configure private `STAFF_ACCOUNTS` as a JSON object keyed by login contact. Each entry has a Telegram `chat_id` and a `role` of `admin` or `cooperative`. For a cooperative, `reviewer_chat_ids` restricts aggregate results to associated reviewers. The cooperative view includes only household-opted-in completions. Staff views are read-only.
 
+Farmer onboarding stores the name, phone number and optional service locality after consent. Contact details are shared only with the assigned reviewer while consent is active. The service locality is a separate field from case location. Use `/locality` to change it, `/deleteprofile` to remove contact details, or **Herd Book → Cooperative sharing** to control inclusion in aggregate results.
+
 The repository contains application source, static dashboard assets, and configuration templates. Keep real credentials, account lists, case data, and model files in private runtime storage.
