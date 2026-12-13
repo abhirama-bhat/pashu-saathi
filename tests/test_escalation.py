@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+import json
 import tempfile
+from threading import Thread
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from app import db, escalation
+from app import db, escalation, reviewer_api, scheduler
 from app import bot as bot_module
 
 
@@ -90,6 +95,74 @@ class EscalationWorkflowTests(unittest.TestCase):
         self.assertIn("Prepared hypothesis (low model confidence)", kwargs["caption"])
         self.assertIn("Unregistered animal", kwargs["caption"])
         self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].callback_data, f"contact_ack:{case_id}")
+
+    def test_photo_report_otp_web_acknowledgement_and_cash_quote(self) -> None:
+        db.set_chat_language(101, "en")
+        case_id = self.create_open_case(source="telegram_photo")
+        photo = Path(self.temp_dir.name) / "fixture.jpg"
+        photo.write_bytes(b"synthetic photo fixture")
+        db.add_case_attachment(case_id, photo)
+        application = self.create_application()
+        self.assertEqual(asyncio.run(escalation.send_attempt(application, case_id)), "sent")
+        application.bot.send_photo.assert_awaited_once()
+        self.assertEqual(application.bot.send_photo.await_args.kwargs["chat_id"], 9001)
+        application.bot.send_message.reset_mock()
+
+        self.enterContext(patch.dict(reviewer_api.os.environ, {
+            "REVIEWER_ACCOUNTS": '{"9001":{"chat_id":9001}}',
+        }))
+        self.enterContext(patch.object(reviewer_api, "settings", SimpleNamespace(
+            escalation_chat_ids=(9001, 9002), urgent_escalation_chat_ids=(), telegram_token="synthetic",
+        )))
+        self.enterContext(patch.object(reviewer_api, "_codes", {}))
+        self.enterContext(patch.object(reviewer_api, "_sessions", {}))
+        telegram = self.enterContext(patch.object(reviewer_api.httpx, "post"))
+        with ThreadingHTTPServer(("127.0.0.1", 0), reviewer_api.ReviewerHandler) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            client = HTTPConnection(*server.server_address, timeout=5)
+
+            def request(path="", data=None, auth=""):
+                client.request(
+                    "GET" if data is None else "POST", "/api/reviewer" + path,
+                    body=None if data is None else json.dumps(data),
+                    headers={"Content-Type": "application/json", "Authorization": auth},
+                )
+                response = client.getresponse()
+                return response.status, json.loads(response.read())
+
+            try:
+                self.assertEqual(request()[0], 401)
+                self.assertEqual(request("/send-code", {"contact": "9001"})[0], 202)
+                telegram.assert_called_once()
+                delivery = telegram.call_args.kwargs["json"]
+                self.assertEqual(delivery["chat_id"], 9001)
+                code = delivery["text"].split(": ", 1)[1].split(".", 1)[0]
+                status, session = request("/verify-code", {"contact": "9001", "code": code})
+                self.assertEqual(status, 200)
+                auth = "Basic " + base64.b64encode(f'9001:{session["token"]}'.encode()).decode()
+                status, dashboard = request(auth=auth)
+                self.assertEqual(status, 200)
+                self.assertEqual(dashboard["cases"][0]["id"], case_id)
+                self.assertEqual(dashboard["cases"][0]["photo_count"], 1)
+                self.assertEqual(request("/fee", {"id": case_id, "rupees": 300}, auth)[0], 409)
+                self.assertEqual(request("/ack", {"id": case_id}, auth)[0], 200)
+                self.assertEqual(request("/fee", {"id": case_id, "rupees": 300}, auth)[0], 200)
+                self.assertEqual(request(auth=auth)[1]["cases"][0]["cash_fee"], 300)
+            finally:
+                client.close()
+                server.shutdown()
+                thread.join()
+
+        asyncio.run(scheduler._send_review_updates(application))
+        messages = [call.kwargs for call in application.bot.send_message.await_args_list]
+        self.assertEqual([message["chat_id"] for message in messages], [101, 101])
+        self.assertIn("acknowledgement", messages[0]["text"].lower())
+        self.assertIn("Consultation fee · ₹300", messages[1]["text"])
+        self.assertIn("Cash quote", messages[1]["text"])
+        self.assertEqual(
+            messages[1]["reply_markup"].inline_keyboard[0][0].callback_data, f"fee-home:{case_id}",
+        )
 
     def test_demo_photo_timeout_and_priority_bypass(self) -> None:
         photo = Path(self.temp_dir.name) / "fixture.jpg"
