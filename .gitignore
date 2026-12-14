@@ -12,3 +12,8 @@ data/runtime/
 deploy/artifacts/
 /Pashu_Saathi_Submission_v2.md
 /simulation/
+.env.*
+!.env.example
+*.sqlite3-*
+*.db-*
+/recordings/
