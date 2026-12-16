@@ -21,7 +21,7 @@ In the submission rehearsal, a farmer sent a photo report in Telegram and receiv
 
 The demo did not verify every feature. Optional AI photo observations are unverified, not a diagnosis. No payment was collected and no veterinarian was dispatched.
 
-The cooperative Telegram `/start` shortcut was specific to the rehearsal environment. On `main`, cooperative staff open the web dashboard directly. Staff dashboard access requires operator authorization and a Telegram one-time code.
+Enrolled cooperative accounts can open their dashboard from the bot’s private `/start` reply. For bootstrap cooperative accounts, use the Telegram chat ID as the contact key in `STAFF_ACCOUNTS` to show the shortcut. Staff dashboard access still requires operator authorization and a Telegram one-time code.
 
 ## Run from a fresh clone
 

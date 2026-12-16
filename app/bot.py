@@ -28,6 +28,7 @@ from app.escalation import emergency_contacts_text, queue_human_review
 from app.intents import classify_voice_query
 from app.language import SUPPORTED_LANGUAGES, current_language, ui, use_language
 from app.pipeline import confirm_facts, process_text, process_transcript, revise_transcript, transcription_failure
+from app.reviewer_api import dashboard_account
 from app.scheduler import start_scheduler
 from app.templates import has_template, render
 from app.transcription import UnsupportedTranscriptionScriptError, transcribe_english, transcribe_kannada
@@ -838,6 +839,22 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         rows = [[_reviewer_dashboard_button()]]
         text += "\nNew reports will appear here with an Acknowledge button."
         await _reply_step(update.message, text, reply_markup=InlineKeyboardMarkup(rows))
+        return
+    account = dashboard_account(str(chat.id))
+    if account and account[:2] == (chat.id, "cooperative"):
+        await _reply_step(
+            update.message,
+            ui(
+                "ಇದು ನಿಮ್ಮ ಸಹಕಾರ ಸಂಘದ ಖಾತೆ. ಲಸಿಕೆ ವೇಳಾಪಟ್ಟಿ ನಿರ್ವಹಿಸಲು ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ತೆರೆಯಿರಿ.",
+                "This is your cooperative account. Open the dashboard to manage vaccination schedules.",
+            ),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    ui("ಸಹಕಾರ ಸಂಘದ ಡ್ಯಾಶ್‌ಬೋರ್ಡ್ ತೆರೆಯಿರಿ", "Open cooperative dashboard"),
+                    url=getattr(settings, "reviewer_dashboard_url", DEFAULT_REVIEWER_DASHBOARD_URL),
+                )
+            ]]),
+        )
         return
     if not _allowed(update):
         await _reply_step(update.message,

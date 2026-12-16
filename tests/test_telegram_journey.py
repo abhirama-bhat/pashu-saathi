@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import os
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -91,6 +94,45 @@ class TelegramJourneyTests(unittest.IsolatedAsyncioTestCase):
         await bot.start(update, self.context)
         keyboard = message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
         self.assertEqual(keyboard[0][0].url, "https://pashu-saathi-reviewer.vercel.app/")
+
+    async def test_managed_cooperative_start_opens_its_dashboard(self) -> None:
+        self.chat.id = 303
+        db.set_chat_language(303, "en")
+        previous_household = db.telegram_household(303)
+        bot.settings.open_farmer_registration = True
+        bot.settings.reviewer_dashboard_url = "https://portal.example.test/"
+        roster = {"REVIEWER_ACCOUNTS": "{}", "STAFF_ACCOUNTS": "{}", "MANAGE_STAKEHOLDER_ACCOUNTS": "1"}
+        with patch.dict(os.environ, roster):
+            self.assertTrue(db.save_managed_stakeholder({
+                "chat_id": 303, "display_name": "Test cooperative", "role": "cooperative",
+                "enabled": True, "vip": False, "reviewer_ids": [], "areas": ["Test area"],
+            }, 404))
+            message = SimpleNamespace(reply_text=AsyncMock())
+            update = SimpleNamespace(message=message, effective_message=message, effective_chat=self.chat)
+            await bot.start(update, self.context)
+        reply = message.reply_text.await_args
+        self.assertIn("cooperative account", reply.args[0])
+        keyboard = reply.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(len(keyboard), 1)
+        self.assertEqual(len(keyboard[0]), 1)
+        self.assertEqual(keyboard[0][0].text, "Open cooperative dashboard")
+        self.assertEqual(keyboard[0][0].url, bot.settings.reviewer_dashboard_url)
+        self.assertEqual(db.telegram_household(303), previous_household)
+
+    async def test_cooperative_start_does_not_use_another_accounts_link(self) -> None:
+        self.chat.id = 303
+        roster = {
+            "REVIEWER_ACCOUNTS": "{}",
+            "STAFF_ACCOUNTS": json.dumps({"303": {"chat_id": 304, "role": "cooperative"}}),
+            "MANAGE_STAKEHOLDER_ACCOUNTS": "0",
+        }
+        with patch.dict(os.environ, roster):
+            message = SimpleNamespace(reply_text=AsyncMock())
+            update = SimpleNamespace(message=message, effective_message=message, effective_chat=self.chat)
+            await bot.start(update, self.context)
+        reply = message.reply_text.await_args
+        self.assertIn("Setup required", reply.args[0])
+        self.assertIsNone(reply.kwargs.get("reply_markup"))
 
     async def test_reviewer_role_takes_precedence_over_legacy_farmer_role(self) -> None:
         bot.settings.escalation_chat_ids = (101,)
