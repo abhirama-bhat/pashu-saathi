@@ -5,8 +5,8 @@ Livestock health reports can get buried in chat, leaving farmers unsure whether 
 ## Farmer to vet
 
 1. The farmer starts the bot, gives consent, selects or registers an animal, and submits a report.
-2. An assigned reviewer receives the report, acknowledges it, and can send a simulated cash consultation quote from the dashboard.
-3. The farmer receives the acknowledgement and quote in Telegram. The reviewer can record the outcome in the dashboard.
+2. An assigned reviewer receives the report, acknowledges it, and can send a simulated cash consultation quote.
+3. The farmer receives the acknowledgement and quote in Telegram. The reviewer can open the case and record its outcome in the web dashboard. The farmer can revisit it under **Herd Book → Report history**.
 
 An emergency contact request can go straight to human review without animal registration. The prototype keeps clinical urgency scoring disabled.
 
@@ -17,9 +17,11 @@ An emergency contact request can go straight to human review without animal regi
 
 ## What we verified
 
-All four roles worked in rehearsal. A farmer submitted a text report and received an acknowledgement and a simulated consultation quote. This rehearsal did not cover every feature. No payment was collected and no vet was dispatched.
+In the submission rehearsal, a farmer sent a photo report in Telegram and received a simulated acknowledgement and a ₹200 consultation quote. The reviewer opened the same case in the web dashboard, and the farmer could find its recorded workflow outcome in **Herd Book → Report history**. The cooperative scheduled a test vaccination camp in its dashboard.
 
-Live reviewer access is private. An operator must authorize the Telegram account before the user can sign in with a one-time code.
+The demo did not verify every feature. Optional AI photo observations are unverified, not a diagnosis. No payment was collected and no veterinarian was dispatched.
+
+The cooperative Telegram `/start` shortcut was specific to the rehearsal environment. On `main`, cooperative staff open the web dashboard directly. Staff dashboard access requires operator authorization and a Telegram one-time code.
 
 ## Run from a fresh clone
 
